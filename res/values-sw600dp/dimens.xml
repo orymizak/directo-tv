@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tablet (7" a 10"+, vertical u horizontal) -->
+    <dimen name="screen_pad_h">24dp</dimen>
+    <dimen name="screen_pad_top">20dp</dimen>
+    <dimen name="screen_pad_bot">16dp</dimen>
+    <dimen name="title_size">28sp</dimen>
+    <dimen name="sidebar_width">230dp</dimen>
+    <dimen name="tile_col_width">168dp</dimen>
+    <dimen name="tile_height">124dp</dimen>
+    <dimen name="tile_spacing">8dp</dimen>
+    <dimen name="osd_pad_h">28dp</dimen>
+    <dimen name="osd_pad_v">18dp</dimen>
+    <dimen name="osd_logo_w">116dp</dimen>
+    <dimen name="osd_logo_h">68dp</dimen>
+    <dimen name="osd_num_size">32sp</dimen>
+    <dimen name="osd_name_size">24sp</dimen>
+    <dimen name="side_panel_w">340dp</dimen>
+    <dimen name="music_icon_size">104dp</dimen>
+    <dimen name="pip_w">224dp</dimen>
+    <dimen name="pip_h">126dp</dimen>
+</resources>

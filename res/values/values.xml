@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">IPTV</string>
+
+    <color name="bg">#FF11141C</color>
+    <color name="surface">#FF1A1F2B</color>
+    <color name="accent">#FF00B4F5</color>
+    <color name="ic_launcher_background">#FF00B4F5</color>
+    <color name="text">#FFFFFFFF</color>
+    <color name="text2">#FF8E96A8</color>
+    <color name="gold">#FFFFB900</color>
+    <color name="orange">#FFFF8C00</color>
+
+    <!-- Dimensiones por defecto: Smartphone / Pantalla compacta -->
+    <dimen name="screen_pad_h">14dp</dimen>
+    <dimen name="screen_pad_top">14dp</dimen>
+    <dimen name="screen_pad_bot">10dp</dimen>
+    <dimen name="title_size">24sp</dimen>
+    <dimen name="sidebar_width">200dp</dimen>
+    <dimen name="tile_col_width">148dp</dimen>
+    <dimen name="tile_height">112dp</dimen>
+    <dimen name="tile_spacing">6dp</dimen>
+    <dimen name="osd_pad_h">18dp</dimen>
+    <dimen name="osd_pad_v">14dp</dimen>
+    <dimen name="osd_logo_w">96dp</dimen>
+    <dimen name="osd_logo_h">56dp</dimen>
+    <dimen name="osd_num_size">26sp</dimen>
+    <dimen name="osd_name_size">20sp</dimen>
+    <dimen name="side_panel_w">280dp</dimen>
+    <dimen name="music_icon_size">84dp</dimen>
+    <dimen name="pip_w">168dp</dimen>
+    <dimen name="pip_h">96dp</dimen>
+
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorPrimary">@color/surface</item>
+        <item name="android:colorPrimaryDark">@color/bg</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text2</item>
+    </style>
+
+    <style name="TopButton">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">36dp</item>
+        <item name="android:layout_marginStart">4dp</item>
+        <item name="android:background">@drawable/btn_bg</item>
+        <item name="android:textColor">@color/item_text_color</item>
+        <item name="android:drawableTint">@color/item_text_color</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:drawablePadding">4dp</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:focusable">true</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+</resources>

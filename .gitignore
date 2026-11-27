@@ -1,0 +1,31 @@
+# Compiled outputs & intermediate build directories
+build/
+bin/
+out/
+gen/
+*.class
+*.dex
+
+# Packaged APKs & Signatures (published via GitHub Releases only)
+*.apk
+*.aab
+*.idsig
+*.apks
+
+# Keystores & Signing Secrets
+*.jks
+*.keystore
+local.properties
+
+# OS & Editor metadata
+.DS_Store
+Thumbs.db
+*~
+*.swp
+.idea/
+.vscode/
+*.iml
+
+# Python / tool caches
+__pycache__/
+*.pyc

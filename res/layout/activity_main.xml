@@ -1,0 +1,234 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:focusable="true"
+        android:focusableInTouchMode="true"
+        android:paddingStart="@dimen/screen_pad_h"
+        android:paddingEnd="@dimen/screen_pad_h"
+        android:paddingTop="@dimen/screen_pad_top"
+        android:paddingBottom="@dimen/screen_pad_bot">
+
+        <!-- Fila 1: Marca + Acciones con scroll horizontal en pantallas estrechas -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <ImageView
+                android:layout_width="116dp"
+                android:layout_height="36dp"
+                android:layout_marginEnd="6dp"
+                android:scaleType="fitStart"
+                android:adjustViewBounds="true"
+                android:src="@drawable/logo_topbar" />
+
+            <HorizontalScrollView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <Button
+                        android:id="@+id/btn_filter"
+                        style="@style/TopButton"
+                        android:drawableStart="@drawable/ic_check" />
+
+                    <Button
+                        android:id="@+id/btn_refresh"
+                        style="@style/TopButton"
+                        android:drawableStart="@drawable/ic_refresh"
+                        android:text="Refresh" />
+
+                    <Button
+                        android:id="@+id/btn_options"
+                        style="@style/TopButton"
+                        android:drawableStart="@drawable/ic_settings"
+                        android:text="Options" />
+
+                    <Button
+                        android:id="@+id/btn_about"
+                        style="@style/TopButton"
+                        android:drawableStart="@drawable/ic_info"
+                        android:text="About" />
+                </LinearLayout>
+            </HorizontalScrollView>
+        </LinearLayout>
+
+        <!-- Fila 2: Buscador a ancho completo (misma altura de 36dp que los botones) -->
+        <EditText
+            android:id="@+id/search"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/field_bg"
+            android:drawableStart="@drawable/ic_search"
+            android:drawablePadding="8dp"
+            android:hint="search channel…"
+            android:textColorHint="@color/text2"
+            android:textColor="@color/text"
+            android:textSize="14sp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:singleLine="true"
+            android:inputType="text"
+            android:imeOptions="actionSearch" />
+
+        <!-- Fila 3: Cinta horizontal de categorías -->
+        <HorizontalScrollView
+            android:id="@+id/groups_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/groups_tabs"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <!-- Fila 4: Resumen de estado y verificación -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/status"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:textColor="@color/text2"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/check"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:singleLine="true"
+                android:textColor="@color/gold"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Fila 5: Cuadrícula adaptable de canales -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="8dp">
+
+            <GridView
+                android:id="@+id/grid"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:numColumns="auto_fit"
+                android:columnWidth="@dimen/tile_col_width"
+                android:stretchMode="columnWidth"
+                android:verticalSpacing="@dimen/tile_spacing"
+                android:horizontalSpacing="@dimen/tile_spacing"
+                android:listSelector="@drawable/selector"
+                android:drawSelectorOnTop="true"
+                android:clipToPadding="false"
+                android:padding="0dp"
+                android:scrollbars="none" />
+
+            <com.juan.iptvtv.MetroLoaderView
+                android:id="@+id/progress"
+                android:layout_width="match_parent"
+                android:layout_height="8dp"
+                android:layout_gravity="center"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/empty"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:padding="20dp"
+                android:textColor="@color/text2"
+                android:textSize="16sp"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/footer_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:text="Tap a channel to play   ·   Long press for favorite"
+            android:textColor="@color/text2"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Ventana PiP (Picture-in-Picture) abajo a la izquierda con audio activo en menú -->
+    <FrameLayout
+        android:id="@+id/pip_box"
+        android:layout_width="@dimen/pip_w"
+        android:layout_height="@dimen/pip_h"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="@dimen/screen_pad_h"
+        android:layout_marginBottom="32dp"
+        android:background="@drawable/pip_bg"
+        android:padding="3dp"
+        android:focusable="true"
+        android:clickable="true"
+        android:visibility="gone">
+
+        <VideoView
+            android:id="@+id/pip_video"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center"
+            android:focusable="false" />
+
+        <TextView
+            android:id="@+id/pip_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top"
+            android:background="#99000000"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:textColor="#FFFFFFFF"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/pip_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="#D9000000"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:textColor="@color/accent"
+            android:textSize="10sp"
+            android:visibility="gone" />
+    </FrameLayout>
+</FrameLayout>
