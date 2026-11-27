@@ -55,7 +55,16 @@ public class PlayerActivity extends Activity {
     private static final int[] BRIGHTNESS_LEVELS = { 100, 50, 25, 10, 0 };
     private static final int[] SLEEP_OPTIONS_MIN = { 0, 10, 30, 60, 90, 120 };
 
-    private static final ColorStateList ACTIVE_YELLOW_COLORS = ColorStateList.valueOf(0xFFFFB900);
+    private static final ColorStateList ACTIVE_YELLOW_COLORS = new ColorStateList(
+            new int[][] {
+                new int[] { android.R.attr.state_focused },
+                new int[] { android.R.attr.state_pressed },
+                new int[] { android.R.attr.state_hovered },
+                new int[] { android.R.attr.state_selected },
+                new int[] { }
+            },
+            new int[] { 0xFF9E2B00, 0xFF9E2B00, 0xFF9E2B00, 0xFF9E2B00, 0xFFFFB900 }
+    );
 
     private static final ColorStateList DEFAULT_BTN_TEXT_COLORS = new ColorStateList(
             new int[][] {
@@ -234,7 +243,7 @@ public class PlayerActivity extends Activity {
         qualityBtn = findViewById(R.id.btn_quality);
 
         navButtons = new Button[] {
-            backBtn, channelsBtn, pauseBtn, pipBtn, favBtn, sleepBtn, brightnessBtn, audioLangBtn, ccBtn, qualityBtn
+            backBtn, channelsBtn, pauseBtn, pipBtn, favBtn, sleepBtn, brightnessBtn, qualityBtn, ccBtn, audioLangBtn
         };
 
         backBtn.setText(I18n.tr("back"));
@@ -740,6 +749,9 @@ public class PlayerActivity extends Activity {
                 Channel.pipChannel = list.get(index);
             }
         }
+        if (Channel.pipChannel != null) {
+            MainActivity.lastAutoPipExitElapsedMs = SystemClock.elapsedRealtime();
+        }
         userLeavingWithAutoPip = true;
         finish();
     }
@@ -872,18 +884,19 @@ public class PlayerActivity extends Activity {
             ccBtn.setVisibility(View.VISIBLE);
         }
         if (brightnessBtn != null) {
-            brightnessBtn.setNextFocusRightId(hasAudioChoice ? R.id.btn_audio_lang : R.id.btn_cc);
-        }
-        if (audioLangBtn != null) {
-            audioLangBtn.setNextFocusLeftId(R.id.btn_brightness);
-            audioLangBtn.setNextFocusRightId(R.id.btn_cc);
-        }
-        if (ccBtn != null) {
-            ccBtn.setNextFocusLeftId(hasAudioChoice ? R.id.btn_audio_lang : R.id.btn_brightness);
-            ccBtn.setNextFocusRightId(R.id.btn_quality);
+            brightnessBtn.setNextFocusRightId(R.id.btn_quality);
         }
         if (qualityBtn != null) {
-            qualityBtn.setNextFocusLeftId(R.id.btn_cc);
+            qualityBtn.setNextFocusLeftId(R.id.btn_brightness);
+            qualityBtn.setNextFocusRightId(R.id.btn_cc);
+        }
+        if (ccBtn != null) {
+            ccBtn.setNextFocusLeftId(R.id.btn_quality);
+            ccBtn.setNextFocusRightId(hasAudioChoice ? R.id.btn_audio_lang : View.NO_ID);
+        }
+        if (audioLangBtn != null) {
+            audioLangBtn.setNextFocusLeftId(R.id.btn_cc);
+            audioLangBtn.setNextFocusRightId(View.NO_ID);
         }
         updateTopBarHighlightColors();
     }
@@ -906,6 +919,7 @@ public class PlayerActivity extends Activity {
                         try {
                             if (activePlayer != null) activePlayer.selectTrack(chosen.trackIndex);
                         } catch (Throwable ignored) { }
+                        toast(I18n.tr("audio_lang_btn") + ": " + chosen.label);
                         updateTopBarHighlightColors();
                         rescheduleOsdHide();
                     }
@@ -1305,9 +1319,48 @@ public class PlayerActivity extends Activity {
         StreamChecker.get(this).mark(list.get(index).url, false);
         video.stopPlayback();
         progress.setVisibility(View.GONE);
-        error.setText(msg + I18n.tr("err_controls_hint"));
-        error.setVisibility(View.VISIBLE);
+        error.setVisibility(View.GONE);
         showOsd(false, false);
+        showPlaybackErrorModal(msg);
+    }
+
+    private void showPlaybackErrorModal(final String msg) {
+        if (isFinishing()) return;
+        dismissPartialStreamModal();
+
+        final String title = I18n.tr("play_err_title");
+        Modals.Frame frame = Modals.frame(this, title);
+        TextView body = new TextView(this);
+        body.setText(msg + "\n\n" + I18n.tr("play_err_modal_hint"));
+        body.setTextColor(0xFFD5DBE6);
+        body.setTextSize(15);
+        body.setLineSpacing(4f, 1f);
+        frame.body.addView(body);
+
+        // Acción alternativa a la izquierda; OK a la derecha y con el foco
+        Button playerBtn = frame.addStart(I18n.tr("player_btn"));
+        final Button okBtn = frame.addEnd(I18n.tr("ok_btn"));
+        final boolean[] openedExternal = { false };
+        final String persistMsg = title + " · " + msg;
+        playerBtn.setOnClickListener(v -> {
+            openedExternal[0] = true;
+            dismissPartialStreamModal();
+            openExternal();
+        });
+        okBtn.setOnClickListener(v -> {
+            dismissPartialStreamModal();
+            CustomToast.showPersistent(this, persistMsg);
+        });
+        frame.widthPx = Modals.widthFor(this, 520);
+        AlertDialog dlg = frame.show();
+        dlg.setOnCancelListener(d -> {
+            if (!openedExternal[0] && failed && !isFinishing()) {
+                CustomToast.showPersistent(this, persistMsg);
+            }
+        });
+        partialStreamDialog = dlg;
+        okBtn.requestFocus();
+        okBtn.post(okBtn::requestFocus);
     }
 
     private void updateFavButton() {
@@ -1764,7 +1817,7 @@ public class PlayerActivity extends Activity {
                     if (pipBox != null && pipBox.getVisibility() == View.VISIBLE) {
                         pipBox.requestFocus();
                     } else {
-                        zap(1);
+                        zap(-1);
                     }
                     return true;
                 }
@@ -1807,7 +1860,7 @@ public class PlayerActivity extends Activity {
                 } else if (pipBox != null && pipBox.getVisibility() == View.VISIBLE) {
                     pipBox.requestFocus();
                 } else {
-                    zap(1);
+                    zap(-1);
                 }
                 return true;
             }
@@ -1829,17 +1882,17 @@ public class PlayerActivity extends Activity {
         }
         switch (code) {
             case KeyEvent.KEYCODE_DPAD_UP:
-            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+            case KeyEvent.KEYCODE_CHANNEL_UP:
             case KeyEvent.KEYCODE_PAGE_UP:
-                zap(-1);
+                zap(1);
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-            case KeyEvent.KEYCODE_CHANNEL_UP:
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:
             case KeyEvent.KEYCODE_PAGE_DOWN:
                 if (osd.getVisibility() == View.VISIBLE && pipBox != null && pipBox.getVisibility() == View.VISIBLE) {
                     pipBox.requestFocus();
                 } else {
-                    zap(1);
+                    zap(-1);
                 }
                 return true;
             case KeyEvent.KEYCODE_MENU:

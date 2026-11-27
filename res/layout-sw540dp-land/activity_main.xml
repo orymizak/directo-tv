@@ -29,6 +29,7 @@
                 <ImageView
                     android:layout_width="136dp"
                     android:layout_height="44dp"
+                    android:layout_gravity="center_vertical"
                     android:scaleType="fitStart"
                     android:adjustViewBounds="true"
                     android:src="@drawable/logo_topbar" />
@@ -54,7 +55,7 @@
                 android:inputType="text"
                 android:imeOptions="actionSearch"
                 android:nextFocusRight="@+id/btn_filter"
-                android:nextFocusDown="@+id/btn_group_todos" />
+                android:nextFocusDown="@+id/btn_group_favs" />
 
             <Button
                 android:id="@+id/btn_filter"
@@ -63,7 +64,7 @@
                 android:text="Filters"
                 android:nextFocusLeft="@id/search"
                 android:nextFocusRight="@+id/btn_refresh"
-                android:nextFocusDown="@+id/btn_group_todos" />
+                android:nextFocusDown="@+id/btn_group_favs" />
 
             <Button
                 android:id="@+id/btn_refresh"
@@ -72,7 +73,7 @@
                 android:text="Refresh"
                 android:nextFocusLeft="@id/btn_filter"
                 android:nextFocusRight="@+id/btn_options"
-                android:nextFocusDown="@+id/btn_group_todos" />
+                android:nextFocusDown="@+id/btn_group_favs" />
 
             <Button
                 android:id="@+id/btn_options"
@@ -80,7 +81,7 @@
                 android:drawableStart="@drawable/ic_settings"
                 android:text="Options"
                 android:nextFocusLeft="@id/btn_refresh"
-                android:nextFocusDown="@+id/btn_group_todos" />
+                android:nextFocusDown="@+id/btn_group_favs" />
         </LinearLayout>
 
         <LinearLayout
@@ -116,78 +117,95 @@
             android:layout_marginTop="10dp"
             android:orientation="horizontal">
 
-            <!-- Columna lateral: fila superior [Todos] + [Favoritos] a su derecha, y debajo las secciones -->
+            <!-- Columna lateral: Favoritos arriba de Todos, y debajo las secciones -->
             <LinearLayout
                 android:layout_width="@dimen/sidebar_width"
                 android:layout_height="match_parent"
                 android:orientation="vertical">
 
                 <LinearLayout
+                    android:id="@+id/btn_group_favs"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    android:layout_height="48dp"
                     android:layout_marginBottom="4dp"
-                    android:orientation="horizontal">
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="@drawable/group_bg"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:focusable="true"
+                    android:clickable="true"
+                    android:nextFocusUp="@id/search"
+                    android:nextFocusRight="@+id/grid"
+                    android:nextFocusDown="@+id/btn_group_todos">
 
-                    <LinearLayout
-                        android:id="@+id/btn_group_todos"
+                    <ImageView
+                        android:id="@+id/favs_icon"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginEnd="8dp"
+                        android:duplicateParentState="true"
+                        android:tint="@color/item_orange_color"
+                        android:src="@drawable/ic_star" />
+
+                    <TextView
+                        android:id="@+id/favs_name"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical"
-                        android:background="@drawable/group_bg"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
-                        android:focusable="true"
-                        android:clickable="true"
-                        android:nextFocusUp="@id/search"
-                        android:nextFocusRight="@+id/btn_group_favs"
-                        android:nextFocusDown="@+id/groups">
+                        android:singleLine="true"
+                        android:ellipsize="end"
+                        android:duplicateParentState="true"
+                        android:text="Favorites"
+                        android:textColor="@color/item_text_color"
+                        android:textSize="17sp" />
 
-                        <TextView
-                            android:id="@+id/todos_name"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:singleLine="true"
-                            android:ellipsize="end"
-                            android:duplicateParentState="true"
-                            android:text="All"
-                            android:textColor="@color/item_text_color"
-                            android:textSize="17sp" />
+                    <TextView
+                        android:id="@+id/favs_count"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:duplicateParentState="true"
+                        android:textColor="@color/item_text2_color"
+                        android:textSize="14sp" />
+                </LinearLayout>
 
-                        <TextView
-                            android:id="@+id/todos_count"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:duplicateParentState="true"
-                            android:textColor="@color/item_text2_color"
-                            android:textSize="14sp" />
-                    </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/btn_group_todos"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="4dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="@drawable/group_bg"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:focusable="true"
+                    android:clickable="true"
+                    android:nextFocusUp="@id/btn_group_favs"
+                    android:nextFocusRight="@+id/grid"
+                    android:nextFocusDown="@+id/groups">
 
-                    <LinearLayout
-                        android:id="@+id/btn_group_favs"
-                        android:layout_width="52dp"
-                        android:layout_height="48dp"
-                        android:layout_marginStart="4dp"
-                        android:orientation="horizontal"
-                        android:gravity="center"
-                        android:background="@drawable/group_bg"
-                        android:focusable="true"
-                        android:clickable="true"
-                        android:nextFocusUp="@id/search"
-                        android:nextFocusLeft="@id/btn_group_todos"
-                        android:nextFocusRight="@+id/grid"
-                        android:nextFocusDown="@+id/groups">
+                    <TextView
+                        android:id="@+id/todos_name"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:singleLine="true"
+                        android:ellipsize="end"
+                        android:duplicateParentState="true"
+                        android:text="All"
+                        android:textColor="@color/item_text_color"
+                        android:textSize="17sp" />
 
-                        <ImageView
-                            android:id="@+id/favs_icon"
-                            android:layout_width="26dp"
-                            android:layout_height="26dp"
-                            android:duplicateParentState="true"
-                            android:src="@drawable/ic_star" />
-                    </LinearLayout>
+                    <TextView
+                        android:id="@+id/todos_count"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:duplicateParentState="true"
+                        android:textColor="@color/item_text2_color"
+                        android:textSize="14sp" />
                 </LinearLayout>
 
                 <ListView

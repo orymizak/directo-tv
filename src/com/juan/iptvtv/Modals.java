@@ -254,6 +254,15 @@ final class Modals {
     // ---------------------------------------------------------------- Confirmación
 
     static AlertDialog confirm(Context c, String title, String msg, String confirmLabel, final Runnable onConfirm) {
+        return confirm(c, title, msg, confirmLabel, onConfirm, false);
+    }
+
+    static AlertDialog confirmEnd(Context c, String title, String msg, String confirmLabel, final Runnable onConfirm) {
+        return confirm(c, title, msg, confirmLabel, onConfirm, true);
+    }
+
+    private static AlertDialog confirm(Context c, String title, String msg, String confirmLabel,
+                                       final Runnable onConfirm, boolean bothAtEnd) {
         final Frame f = frame(c, title);
         if (msg != null && !msg.isEmpty()) {
             TextView m = new TextView(c);
@@ -263,7 +272,7 @@ final class Modals {
             m.setLineSpacing(dp(c, 3), 1f);
             f.body.addView(m);
         }
-        Button ok = f.addStart(confirmLabel);
+        Button ok = bothAtEnd ? f.addEnd(confirmLabel) : f.addStart(confirmLabel);
         final Button cancel = f.addEnd(I18n.tr("cancel"));
         ok.setOnClickListener(v -> {
             f.dismiss();

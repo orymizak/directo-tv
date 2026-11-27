@@ -55,12 +55,14 @@ import java.util.Map;
 import java.util.Set;
 
 public class MainActivity extends Activity {
-    static final String VERSION = "1.6.0";
+    static final String VERSION = "1.7.0";
     static final String DEFAULT_LANG = "eng";
     static final String DEFAULT_URL = "https://iptv-org.github.io/iptv/languages/eng.m3u";
     static final String REPO_ORIGEN = "https://github.com/orymizak/directo-tv";
     private static final long STALE_MS = 12L * 60 * 60 * 1000;
     private static final long BACK_DOUBLE_TAP_MS = 2200L;
+    private static final long PIP_QUICK_BACK_CLOSE_MS = 1600L;
+    static long lastAutoPipExitElapsedMs = 0L;
 
     static final int[] TILE_PALETTE = {
         0xFF00B4F5, 0xFF008272, 0xFFD13438, 0xFFCA5010, 0xFF5C2D91, 0xFF107C10, 0xFF003B8E
@@ -112,6 +114,17 @@ public class MainActivity extends Activity {
             new int[] { 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFFFFFFFF }
     );
 
+    private static final ColorStateList ORANGE_TEXT_COLORS = new ColorStateList(
+            new int[][] {
+                new int[] { android.R.attr.state_focused },
+                new int[] { android.R.attr.state_pressed },
+                new int[] { android.R.attr.state_hovered },
+                new int[] { android.R.attr.state_selected },
+                new int[] { }
+            },
+            new int[] { 0xFF9E2B00, 0xFF9E2B00, 0xFF9E2B00, 0xFF9E2B00, 0xFFFFB900 }
+    );
+
     private final Handler ui = new Handler(Looper.getMainLooper());
     /**
      * groups[0] = All ("Todos")
@@ -130,7 +143,7 @@ public class MainActivity extends Activity {
     private View mainRoot;
     private ListView groupsView;
     private View btnGroupTodos, btnGroupFavs;
-    private TextView todosNameView, todosCountView;
+    private TextView todosNameView, todosCountView, favsNameView, favsCountView;
     private LinearLayout groupsTabs;
     private HorizontalScrollView groupsScroll;
     private GridView grid;
@@ -276,6 +289,8 @@ public class MainActivity extends Activity {
         btnGroupFavs = findViewById(R.id.btn_group_favs);
         todosNameView = findViewById(R.id.todos_name);
         todosCountView = findViewById(R.id.todos_count);
+        favsNameView = findViewById(R.id.favs_name);
+        favsCountView = findViewById(R.id.favs_count);
         groupsTabs = findViewById(R.id.groups_tabs);
         groupsScroll = findViewById(R.id.groups_scroll);
         grid = findViewById(R.id.grid);
@@ -510,6 +525,8 @@ public class MainActivity extends Activity {
         int targetId;
         if (hasQuery && channelAdapter != null && channelAdapter.getCount() > 0) {
             targetId = R.id.grid;
+        } else if (btnGroupFavs != null) {
+            targetId = R.id.btn_group_favs;
         } else if (btnGroupTodos != null) {
             targetId = R.id.btn_group_todos;
         } else {
@@ -844,8 +861,15 @@ public class MainActivity extends Activity {
             if (btnGroupTodos != null) btnGroupTodos.requestFocus();
             return;
         }
-        // Si PiP está abierto en el menú, el botón Back regresa al PiP (lo restaura a pantalla completa)
+        // Si PiP está abierto en el menú: doble Back rápido tras salir del reproductor cierra el PiP;
+        // si no, Back restaura el PiP a pantalla completa.
         if (Channel.pipChannel != null && !pipAnimating) {
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastAutoPipExitElapsedMs < PIP_QUICK_BACK_CLOSE_MS) {
+                lastAutoPipExitElapsedMs = 0L;
+                closePip();
+                return;
+            }
             openPipFullscreen();
             return;
         }
@@ -1172,6 +1196,8 @@ public class MainActivity extends Activity {
 
     private void updateSidebarHeaderState() {
         if (groups.size() < 2) return;
+        if (favsNameView != null) favsNameView.setText(I18n.tr("favs_group"));
+        if (favsCountView != null) favsCountView.setText(String.valueOf(visibleCount(groups.get(1).items)));
         if (todosNameView != null) todosNameView.setText(I18n.tr("all"));
         if (todosCountView != null) todosCountView.setText(String.valueOf(visibleCount(groups.get(0).items)));
         if (btnGroupTodos != null) btnGroupTodos.setActivated(currentGroup == 0);
@@ -1197,9 +1223,17 @@ public class MainActivity extends Activity {
         int padV = (int) (7 * d);
         int margin = (int) (6 * d);
 
-        // Tab 0: All ("Todos"), Tab 1: Favorites ("Favoritos"), Tabs 2..N: Visible categories
-        for (int i = 0; i < groups.size(); i++) {
-            addHorizontalCategoryTab(i, groups.get(i), padH, padV, i == 0 ? 0 : margin);
+        // Favoritos primero, luego Todos, luego categorías visibles
+        if (groups.size() >= 2) {
+            addHorizontalCategoryTab(1, groups.get(1), padH, padV, 0);
+            addHorizontalCategoryTab(0, groups.get(0), padH, padV, margin);
+            for (int i = 2; i < groups.size(); i++) {
+                addHorizontalCategoryTab(i, groups.get(i), padH, padV, margin);
+            }
+        } else {
+            for (int i = 0; i < groups.size(); i++) {
+                addHorizontalCategoryTab(i, groups.get(i), padH, padV, i == 0 ? 0 : margin);
+            }
         }
     }
 
@@ -1257,8 +1291,8 @@ public class MainActivity extends Activity {
         tab.setBackgroundResource(R.drawable.group_bg);
         tab.setActivated(active);
         Fonts.setBoldState(tab, Fonts.get(c), Fonts.getBold(c), active || tab.hasFocus());
-        if (isFav && !active && !tab.hasFocus()) {
-            tab.setTextColor(0xFFFFB900);
+        if (isFav && !active) {
+            tab.setTextColor(ORANGE_TEXT_COLORS);
         } else {
             tab.setTextColor(BTN_TEXT_COLORS);
         }
@@ -1387,6 +1421,18 @@ public class MainActivity extends Activity {
         empty.setVisibility(res.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
+    private List<Channel> buildPlayerList() {
+        boolean inFavs = currentGroup == 1
+                && (search == null || search.getText().toString().trim().isEmpty());
+        if (inFavs && groups.size() > 1) {
+            return new ArrayList<>(visible(groups.get(1).items));
+        }
+        if (!groups.isEmpty()) {
+            return new ArrayList<>(visible(groups.get(0).items));
+        }
+        return new ArrayList<>(visible(all));
+    }
+
     private void play(int pos) {
         if (pos < 0 || pos >= channelAdapter.getCount()) return;
         Channel target = channelAdapter.getItem(pos);
@@ -1395,9 +1441,22 @@ public class MainActivity extends Activity {
             openPipFullscreen();
             return;
         }
-        Channel.playing = new ArrayList<>(channelAdapter.items);
+        List<Channel> playList = buildPlayerList();
+        int idx = 0;
+        if (target != null) {
+            int found = -1;
+            for (int i = 0; i < playList.size(); i++) {
+                if (playList.get(i).url.equals(target.url)) {
+                    found = i;
+                    break;
+                }
+            }
+            if (found < 0) playList.add(0, target);
+            else idx = found;
+        }
+        Channel.playing = playList;
         focusPipOnReturn = true;
-        startActivity(new Intent(this, PlayerActivity.class).putExtra("index", pos));
+        startActivity(new Intent(this, PlayerActivity.class).putExtra("index", idx));
     }
 
     private void showLoading(boolean on, String msg) {
@@ -1758,16 +1817,16 @@ public class MainActivity extends Activity {
         // «Todas» / «Ninguna» piden confirmación sólo si hay secciones marcadas y desmarcadas a la vez
         btnAll.setOnClickListener(v -> {
             if (sectionsSelectionIsMixed(workingOrder)) {
-                Modals.confirm(this, I18n.tr("select_all"), I18n.tr("confirm_select_all"),
-                        I18n.tr("select_all"), selectAll);
+                Modals.confirmEnd(this, I18n.tr("select_all"), I18n.tr("confirm_select_all"),
+                        I18n.tr("mark_btn"), selectAll);
             } else {
                 selectAll.run();
             }
         });
         btnNone.setOnClickListener(v -> {
             if (sectionsSelectionIsMixed(workingOrder)) {
-                Modals.confirm(this, I18n.tr("deselect_all"), I18n.tr("confirm_deselect_all"),
-                        I18n.tr("deselect_all"), selectNone);
+                Modals.confirmEnd(this, I18n.tr("deselect_all"), I18n.tr("confirm_deselect_all"),
+                        I18n.tr("unmark_btn"), selectNone);
             } else {
                 selectNone.run();
             }
@@ -1941,17 +2000,23 @@ public class MainActivity extends Activity {
         }
         frame.body.addView(tabsRow);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        // Espacio inferior extra para que el teclado no recorte los campos al empujar el modal
-        col.setPadding(0, 0, 0, Modals.dp(this, 88));
-        scroll.addView(col);
-        int fixedScrollH = Math.min(Modals.dp(this, 320),
+        final int fixedScrollH = Math.min(Modals.dp(this, 320),
                 Math.round(getResources().getDisplayMetrics().heightPixels * 0.54f));
+        final ScrollView scroll = new ScrollView(this) {
+            @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int mode = MeasureSpec.getMode(heightMeasureSpec);
+                int size = MeasureSpec.getSize(heightMeasureSpec);
+                int target = (mode == MeasureSpec.UNSPECIFIED) ? fixedScrollH : Math.min(fixedScrollH, size);
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(target, MeasureSpec.EXACTLY));
+            }
+        };
+        scroll.setVerticalScrollBarEnabled(false);
+        final LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, 0, 0, Modals.dp(this, 16));
+        scroll.addView(col);
         frame.body.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, fixedScrollH));
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         final LinearLayout[] secs = new LinearLayout[3];
         for (int i = 0; i < 3; i++) {
@@ -2081,7 +2146,7 @@ public class MainActivity extends Activity {
         final MetroSelector customUrlSel = toggleSelector(I18n.tr("opt_custom_url_label"), customMode);
         secs[2].addView(customUrlSel, fieldLp());
 
-        LinearLayout urlRow = new LinearLayout(this);
+        final LinearLayout urlRow = new LinearLayout(this);
         urlRow.setOrientation(LinearLayout.HORIZONTAL);
         urlRow.setGravity(Gravity.CENTER_VERTICAL);
         urlRow.setPadding(0, dp6, 0, 0);
@@ -2089,6 +2154,7 @@ public class MainActivity extends Activity {
         final EditText customIpInput = new EditText(this);
         customIpInput.setId(View.generateViewId());
         customIpInput.setSingleLine(true);
+        customIpInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         customIpInput.setHint(I18n.tr("opt_custom_ip_hint"));
         customIpInput.setTextColor(0xFFFFFFFF);
         customIpInput.setHintTextColor(0xFF8E96A8);
@@ -2110,8 +2176,8 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final TextView testResultView = new TextView(this);
-        testResultView.setTextSize(12);
-        testResultView.setPadding(0, Modals.dp(this, 4), 0, 0);
+        testResultView.setTextSize(13);
+        testResultView.setPadding(0, Modals.dp(this, 6), 0, 0);
         testResultView.setVisibility(View.GONE);
         secs[2].addView(testResultView);
 
@@ -2129,27 +2195,37 @@ public class MainActivity extends Activity {
         final View[] firstOf = { profileSelector, autoPipSel, onlyActiveSel };
         final View[] lastOf = new View[3];
 
-        final WarnSource catalogWarn = () -> langSelector.isLocked() ? I18n.tr("custom_url_locked_hint") : null;
+        final android.text.method.KeyListener customIpKeyListener = customIpInput.getKeyListener();
+
+        final WarnSource catalogWarn = () -> langSelector.isLocked()
+                ? I18n.tr("custom_url_locked_hint") + "\n\n" + I18n.tr("custom_url_empty_fallback_hint")
+                : null;
+        final WarnSource customUrlWarn = () -> !isOn(customUrlSel)
+                ? I18n.tr("custom_url_disabled_hint")
+                : null;
 
         final Runnable updateCustomUrlState = () -> {
             boolean custom = isOn(customUrlSel);
             langSelector.setLocked(custom);
-            customIpInput.setEnabled(custom);
-            customIpInput.setFocusable(custom);
+            // Input y botón Prueba siguen enfocables cuando están desactivados; OK los activa
+            customIpInput.setEnabled(true);
+            customIpInput.setFocusable(true);
             customIpInput.setFocusableInTouchMode(custom);
+            customIpInput.setClickable(true);
+            customIpInput.setCursorVisible(custom);
+            customIpInput.setKeyListener(custom ? customIpKeyListener : null);
             customIpInput.setAlpha(custom ? 1f : 0.45f);
-            testBtn.setEnabled(custom);
-            testBtn.setFocusable(custom);
+            testBtn.setEnabled(true);
+            testBtn.setFocusable(true);
             testBtn.setAlpha(custom ? 1f : 0.45f);
             if (!custom) testResultView.setVisibility(View.GONE);
         };
 
         final Runnable refreshNav = () -> {
-            boolean custom = isOn(customUrlSel);
             lastOf[0] = langSelector;
             lastOf[1] = ccSel;
-            lastOf[2] = custom ? customIpInput : customUrlSel;
-            customUrlSel.setNextFocusDownId(custom ? customIpInput.getId() : closeBtn.getId());
+            lastOf[2] = customIpInput;
+            customUrlSel.setNextFocusDownId(customIpInput.getId());
             customIpInput.setNextFocusUpId(customUrlSel.getId());
             customIpInput.setNextFocusRightId(testBtn.getId());
             customIpInput.setNextFocusDownId(closeBtn.getId());
@@ -2229,10 +2305,18 @@ public class MainActivity extends Activity {
             });
         }
 
-        // Bajar desde el último control de la sección lleva a «Cerrar» (y desde URL personalizada activada prioriza el input)
+        // Bajar desde el último control de la sección lleva a «Cerrar» (y desde URL personalizada al input)
         View.OnKeyListener downToClose = (v, code, ev) -> {
-            if (ev.getAction() != KeyEvent.ACTION_DOWN || code != KeyEvent.KEYCODE_DPAD_DOWN) return false;
-            if (v == customUrlSel && isOn(customUrlSel)) {
+            if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (v == customIpInput && !isOn(customUrlSel)
+                    && (code == KeyEvent.KEYCODE_DPAD_CENTER
+                    || code == KeyEvent.KEYCODE_ENTER
+                    || code == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                customUrlSel.setSelection(1, true);
+                return true;
+            }
+            if (code != KeyEvent.KEYCODE_DPAD_DOWN) return false;
+            if (v == customUrlSel) {
                 customIpInput.requestFocus();
                 return true;
             }
@@ -2315,6 +2399,10 @@ public class MainActivity extends Activity {
             applyCatalog.run();
             if (langSelector.hasFocus()) {
                 hp.show(I18n.tr("opt_iptv_lang"), I18n.tr("hint_iptv_catalog"), catalogWarn.get());
+            } else if (customIpInput.hasFocus()) {
+                hp.show(I18n.tr("opt_custom_ip"), I18n.tr("hint_custom_url"), customUrlWarn.get());
+            } else if (testBtn.hasFocus()) {
+                hp.show(I18n.tr("opt_test_btn"), I18n.tr("hint_custom_url"), customUrlWarn.get());
             }
         });
 
@@ -2348,6 +2436,17 @@ public class MainActivity extends Activity {
             refreshVisible();
         });
 
+        final Runnable scrollUrlIntoView = () -> scroll.post(() ->
+                scroll.smoothScrollTo(0, Math.max(0, urlRow.getTop() - Modals.dp(this, 8))));
+        scroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((b - t) < (ob - ot) && (customIpInput.hasFocus() || testBtn.hasFocus())) {
+                scrollUrlIntoView.run();
+            }
+        });
+
+        customIpInput.setOnClickListener(v -> {
+            if (!isOn(customUrlSel)) customUrlSel.setSelection(1, true);
+        });
         customIpInput.setOnEditorActionListener((v, actionId, event) -> {
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
@@ -2355,22 +2454,33 @@ public class MainActivity extends Activity {
             return true;
         });
         customIpInput.setOnFocusChangeListener((v, hasFocus) -> {
-            if (!hasFocus) applyCatalog.run();
+            if (hasFocus) scrollUrlIntoView.run();
+            else applyCatalog.run();
         });
 
+        final boolean[] testing = { false };
         testBtn.setOnClickListener(v -> {
+            if (!isOn(customUrlSel)) {
+                customUrlSel.setSelection(1, true);
+                return;
+            }
+            if (testing[0]) return;
             String raw = customIpInput.getText().toString().trim();
             if (raw.isEmpty()) {
                 testResultView.setTextColor(0xFFFF6B6B);
                 testResultView.setText(I18n.tr("opt_test_fail"));
                 testResultView.setVisibility(View.VISIBLE);
+                scroll.post(() -> scroll.smoothScrollTo(0, col.getBottom()));
                 return;
             }
             final String targetUrl = normalizeCustomAddress(raw);
+            testing[0] = true;
+            // No deshabilitamos testBtn para evitar que Android mueva el foco a la pestaña General
+            testBtn.setAlpha(0.55f);
             testResultView.setTextColor(0xFFFFB900);
             testResultView.setText(I18n.tr("opt_testing"));
             testResultView.setVisibility(View.VISIBLE);
-            testBtn.setEnabled(false);
+            scroll.post(() -> scroll.smoothScrollTo(0, col.getBottom()));
             new Thread(() -> {
                 boolean ok = false;
                 String detail = "";
@@ -2390,8 +2500,9 @@ public class MainActivity extends Activity {
                 final boolean success = ok;
                 final String msgDetail = detail;
                 ui.post(() -> {
+                    testing[0] = false;
                     if (isFinishing()) return;
-                    testBtn.setEnabled(isOn(customUrlSel));
+                    testBtn.setAlpha(isOn(customUrlSel) ? 1f : 0.45f);
                     if (success) {
                         testResultView.setTextColor(0xFF4CD964);
                         testResultView.setText(I18n.tr("opt_test_ok") + msgDetail);
@@ -2400,6 +2511,8 @@ public class MainActivity extends Activity {
                         testResultView.setTextColor(0xFFFF6B6B);
                         testResultView.setText(I18n.tr("opt_test_fail") + msgDetail);
                     }
+                    testResultView.setVisibility(View.VISIBLE);
+                    scroll.post(() -> scroll.smoothScrollTo(0, col.getBottom()));
                 });
             }).start();
         });
@@ -2486,8 +2599,8 @@ public class MainActivity extends Activity {
         attachHint(autoHideSel, hp, I18n.tr("opt_hide_dead"), I18n.tr("hint_auto_hide_dead"));
         attachHint(favsTopSel, hp, I18n.tr("opt_favs_top"), I18n.tr("hint_favs_top"));
         attachHint(customUrlSel, hp, I18n.tr("opt_custom_url_label"), I18n.tr("hint_custom_url"));
-        attachHint(customIpInput, hp, I18n.tr("opt_custom_ip"), I18n.tr("hint_custom_url"));
-        attachHint(testBtn, hp, I18n.tr("opt_test_btn"), I18n.tr("hint_custom_url"));
+        attachHint(customIpInput, hp, I18n.tr("opt_custom_ip"), I18n.tr("hint_custom_url"), customUrlWarn);
+        attachHint(testBtn, hp, I18n.tr("opt_test_btn"), I18n.tr("hint_custom_url"), customUrlWarn);
         attachHint(aboutBtn, hp, I18n.tr("about"), I18n.tr("hint_about"));
         final View.OnFocusChangeListener prevResetFocus = resetBtn.getOnFocusChangeListener();
         resetBtn.setOnFocusChangeListener((view, hasFocus) -> {

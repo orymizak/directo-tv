@@ -152,32 +152,32 @@
                 style="@style/TopButton"
                 android:drawableStart="@drawable/ic_brightness"
                 android:nextFocusLeft="@id/btn_sleep"
-                android:nextFocusRight="@+id/btn_audio_lang"
-                android:text="100%" />
-
-            <Button
-                android:id="@+id/btn_audio_lang"
-                style="@style/TopButton"
-                android:drawableStart="@drawable/ic_lang"
-                android:nextFocusLeft="@id/btn_brightness"
-                android:nextFocusRight="@+id/btn_cc"
-                android:text="Audio"
-                android:visibility="gone" />
-
-            <Button
-                android:id="@+id/btn_cc"
-                style="@style/TopButton"
-                android:drawableStart="@drawable/ic_cc"
-                android:nextFocusLeft="@id/btn_audio_lang"
                 android:nextFocusRight="@+id/btn_quality"
-                android:text="CC" />
+                android:text="100%" />
 
             <Button
                 android:id="@+id/btn_quality"
                 style="@style/TopButton"
                 android:drawableStart="@drawable/ic_hd"
-                android:nextFocusLeft="@id/btn_cc"
+                android:nextFocusLeft="@id/btn_brightness"
+                android:nextFocusRight="@+id/btn_cc"
                 android:text="Quality" />
+
+            <Button
+                android:id="@+id/btn_cc"
+                style="@style/TopButton"
+                android:drawableStart="@drawable/ic_cc"
+                android:nextFocusLeft="@id/btn_quality"
+                android:nextFocusRight="@+id/btn_audio_lang"
+                android:text="CC" />
+
+            <Button
+                android:id="@+id/btn_audio_lang"
+                style="@style/TopButton"
+                android:drawableStart="@drawable/ic_lang"
+                android:nextFocusLeft="@id/btn_cc"
+                android:text="Audio"
+                android:visibility="gone" />
         </LinearLayout>
     </HorizontalScrollView>
 
