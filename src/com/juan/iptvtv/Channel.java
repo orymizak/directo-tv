@@ -14,6 +14,8 @@ final class Channel {
     String userAgent;
     String referrer;
     String[] groups = new String[0];
+    /** Claves crudas de grupo en minúsculas (para persistir secciones favoritas con independencia del idioma). */
+    String[] groupKeys = new String[0];
     /** Nombre normalizado (minúsculas, sin acentos) para la búsqueda. */
     String key = "";
 

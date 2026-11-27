@@ -9,10 +9,12 @@ import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Paint;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -29,6 +31,7 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -37,8 +40,6 @@ import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
-import android.widget.Toast;
-import android.widget.VideoView;
 
 import java.io.File;
 import java.io.IOException;
@@ -52,16 +53,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 
 public class MainActivity extends Activity {
-    static final String VERSION = "1.5";
+    static final String VERSION = "1.6.0";
     static final String DEFAULT_LANG = "eng";
     static final String DEFAULT_URL = "https://iptv-org.github.io/iptv/languages/eng.m3u";
     static final String REPO_ORIGEN = "https://github.com/orymizak/directo-tv";
     private static final long STALE_MS = 12L * 60 * 60 * 1000;
+    private static final long BACK_DOUBLE_TAP_MS = 2200L;
 
-    private static final int[] TILE_PALETTE = {
+    static final int[] TILE_PALETTE = {
         0xFF00B4F5, 0xFF008272, 0xFFD13438, 0xFFCA5010, 0xFF5C2D91, 0xFF107C10, 0xFF003B8E
     };
 
@@ -87,7 +88,7 @@ public class MainActivity extends Activity {
         { "all", "All (index.m3u)" }
     };
 
-    private static final int[] QUALITY_VALUES = { 0, 2160, 1080, 720, 480, 360 };
+    static final int[] QUALITY_VALUES = { 0, 2160, 1440, 1080, 720, 480, 360 };
 
     private static final ColorStateList LINK_TEXT_COLORS = new ColorStateList(
             new int[][] {
@@ -113,27 +114,32 @@ public class MainActivity extends Activity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     /**
-     * groups[0] = All
-     * groups[1] = ★ (Favorites)
-     * groups[2..] = Alphabetically sorted categories
+     * groups[0] = All ("Todos")
+     * groups[1] = Favorites ("Favoritos")
+     * groups[2..] = Visible categories (ordered by user sectionOrder, or favorite sections first + alphabetical)
      */
     private final List<Group> groups = new ArrayList<>();
+    /** All discovered categories before filtering out hiddenSections. */
+    private final List<Group> allDiscoveredSections = new ArrayList<>();
     private List<Channel> all = new ArrayList<>();
     private Set<String> favs = new HashSet<>();
+    private Set<String> favSections = new HashSet<>();
+    private Set<String> hiddenSections = new HashSet<>();
+    private List<String> sectionOrder = new ArrayList<>();
 
+    private View mainRoot;
     private ListView groupsView;
-    private View btnGroupTodos, btnGroupFav;
-    private ImageView favGroupIcon;
+    private View btnGroupTodos, btnGroupFavs;
     private TextView todosNameView, todosCountView;
     private LinearLayout groupsTabs;
     private HorizontalScrollView groupsScroll;
     private GridView grid;
     private MetroLoaderView progress;
     private TextView status, empty, checkView, footerHint;
-    private Button filterBtn, refreshBtn, optionsBtn, aboutBtn;
+    private Button filterBtn, refreshBtn, optionsBtn;
     private EditText search;
-    private View pipBox;
-    private VideoView pipVideo;
+    private View pipBox, pipBrightnessOverlay;
+    private FrameLayout pipVideoContainer;
     private TextView pipTitle, pipHint;
     private GroupAdapter groupAdapter;
     private ChannelAdapter channelAdapter;
@@ -141,17 +147,30 @@ public class MainActivity extends Activity {
     private StreamChecker checker;
     private SharedPreferences prefs;
 
-    private int currentGroup = 0; // 0 = All, 1 = ★ Favorites, >=2 = categories
-    private boolean loading, suppressSearch, hideDead;
+    private int currentGroup = 0; // 0 = All, 1 = Favorites, >=2 = categories
+    private boolean loading, suppressSearch, hideDead, favsOnTop, autoHideDead;
     private boolean initialFocusSet = false;
     private boolean pipLongPressHandled = false;
+    private boolean pipAnimating = false;
+    /** Al volver del reproductor con un PiP activo, el PiP queda seleccionado. */
+    private boolean focusPipOnReturn = false;
+    private boolean sectionLongPressHandled = false;
+    private boolean gridLongPressHandled = false;
+    private int downloadToken = 0;
+    private long lastBackPressElapsedMs = 0L;
     private Runnable pendingGroup;
 
     private static final class Group {
+        final String key;
         final String name;
         final List<Channel> items;
-        final boolean isFavGroup;
-        Group(String n, List<Channel> i, boolean fav) { name = n; items = i; isFavGroup = fav; }
+        final boolean isFavSection;
+        Group(String k, String n, List<Channel> i, boolean favSec) {
+            key = k;
+            name = n;
+            items = i;
+            isFavSection = favSec;
+        }
     }
 
     static String languageUrl(String code) {
@@ -175,11 +194,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        prefs = getSharedPreferences("iptv", Context.MODE_PRIVATE);
-        I18n.init(this);
+        loadProfilePreferences();
         images = ImageLoader.get(this);
-        favs = new HashSet<>(prefs.getStringSet("favs", Collections.<String>emptySet()));
-        hideDead = prefs.getBoolean("hideDead", true);
         checker = StreamChecker.get(this);
         checker.setListener(new StreamChecker.Listener() {
             private int lastRefreshedDead = 0;
@@ -203,14 +219,61 @@ public class MainActivity extends Activity {
         loadInitial();
     }
 
+    private void loadProfilePreferences() {
+        prefs = Profiles.getPrefs(this);
+        I18n.init(this);
+        favs = new HashSet<>(prefs.getStringSet("favs", Collections.<String>emptySet()));
+        favSections = new HashSet<>(prefs.getStringSet("fav_sections", Collections.<String>emptySet()));
+        hiddenSections = new HashSet<>(prefs.getStringSet("hidden_sections", Collections.<String>emptySet()));
+        sectionOrder = parseOrderString(prefs.getString("section_order", ""));
+        hideDead = prefs.getBoolean("hideDead", true);
+        autoHideDead = prefs.getBoolean("auto_hide_dead", true);
+        favsOnTop = prefs.getBoolean("favs_top", true);
+    }
+
+    private static List<String> parseOrderString(String raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null || raw.trim().isEmpty()) return out;
+        for (String p : raw.split(",")) {
+            String k = p.trim();
+            if (!k.isEmpty() && !out.contains(k)) out.add(k);
+        }
+        return out;
+    }
+
+    private static String serializeOrderList(List<String> order) {
+        if (order == null || order.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (String k : order) {
+            if (k == null || k.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(k.trim());
+        }
+        return sb.toString();
+    }
+
+    private void switchProfile(int newProfileIdx) {
+        String prevUrl = playlistUrl();
+        Profiles.setActiveIndex(this, newProfileIdx);
+        loadProfilePreferences();
+        applyUiStrings();
+        String newUrl = playlistUrl();
+        if (!newUrl.equals(prevUrl) || !cacheFile().exists()) {
+            download(true, true);
+        } else {
+            reloadCachedCategoriesForLanguage();
+        }
+        toast(I18n.tr("profile_switched") + Profiles.getName(this, newProfileIdx));
+    }
+
     private void setupViews(String keepQuery) {
         setContentView(R.layout.activity_main);
         Fonts.apply(this, findViewById(android.R.id.content));
 
+        mainRoot = findViewById(R.id.main_root);
         groupsView = findViewById(R.id.groups);
         btnGroupTodos = findViewById(R.id.btn_group_todos);
-        btnGroupFav = findViewById(R.id.btn_group_fav);
-        favGroupIcon = findViewById(R.id.fav_group_icon);
+        btnGroupFavs = findViewById(R.id.btn_group_favs);
         todosNameView = findViewById(R.id.todos_name);
         todosCountView = findViewById(R.id.todos_count);
         groupsTabs = findViewById(R.id.groups_tabs);
@@ -225,9 +288,9 @@ public class MainActivity extends Activity {
         filterBtn = findViewById(R.id.btn_filter);
         refreshBtn = findViewById(R.id.btn_refresh);
         optionsBtn = findViewById(R.id.btn_options);
-        aboutBtn = findViewById(R.id.btn_about);
         pipBox = findViewById(R.id.pip_box);
-        pipVideo = findViewById(R.id.pip_video);
+        pipVideoContainer = findViewById(R.id.pip_video_container);
+        pipBrightnessOverlay = findViewById(R.id.pip_brightness_overlay);
         pipTitle = findViewById(R.id.pip_title);
         pipHint = findViewById(R.id.pip_hint);
 
@@ -235,13 +298,7 @@ public class MainActivity extends Activity {
         applyUiStrings();
         setupPipView();
 
-        filterBtn.setOnClickListener(v -> {
-            hideDead = !hideDead;
-            prefs.edit().putBoolean("hideDead", hideDead).apply();
-            updateFilterButton();
-            refreshVisible();
-            toast(I18n.tr(hideDead ? "toast_only_active" : "toast_show_all"));
-        });
+        filterBtn.setOnClickListener(v -> showFilterSectionsDialog());
 
         groupAdapter = new GroupAdapter();
         if (channelAdapter == null) channelAdapter = new ChannelAdapter();
@@ -256,12 +313,12 @@ public class MainActivity extends Activity {
                 if (hasFocus) scheduleShowGroup(0);
             });
         }
-        if (btnGroupFav != null) {
-            btnGroupFav.setOnClickListener(v -> {
+        if (btnGroupFavs != null) {
+            btnGroupFavs.setOnClickListener(v -> {
                 showGroup(1);
                 if (channelAdapter.getCount() > 0 && !v.isInTouchMode()) grid.requestFocus();
             });
-            btnGroupFav.setOnFocusChangeListener((v, hasFocus) -> {
+            btnGroupFavs.setOnFocusChangeListener((v, hasFocus) -> {
                 if (hasFocus) scheduleShowGroup(1);
             });
         }
@@ -288,21 +345,108 @@ public class MainActivity extends Activity {
                 }
             });
             groupsView.setOnItemClickListener((p, v, pos, id) -> {
+                if (sectionLongPressHandled) {
+                    sectionLongPressHandled = false;
+                    return;
+                }
                 showGroup(pos + 2);
                 if (channelAdapter.getCount() > 0 && !v.isInTouchMode()) grid.requestFocus();
             });
+            groupsView.setOnItemLongClickListener((p, v, pos, id) -> {
+                sectionLongPressHandled = true;
+                toggleSectionFav(pos + 2);
+                return true;
+            });
+            groupsView.setOnKeyListener((v, code, ev) -> {
+                if (code == KeyEvent.KEYCODE_MENU && ev.getAction() == KeyEvent.ACTION_DOWN) {
+                    int pos = groupsView.getSelectedItemPosition();
+                    if (pos >= 0) toggleSectionFav(pos + 2);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_UP && ev.getAction() == KeyEvent.ACTION_DOWN) {
+                    int pos = groupsView.getSelectedItemPosition();
+                    if (pos <= 0) {
+                        if (currentGroup == 1 && btnGroupFavs != null) {
+                            btnGroupFavs.requestFocus();
+                            return true;
+                        } else if (btnGroupTodos != null) {
+                            btnGroupTodos.requestFocus();
+                            return true;
+                        }
+                    }
+                }
+                boolean isOk = code == KeyEvent.KEYCODE_DPAD_CENTER
+                        || code == KeyEvent.KEYCODE_ENTER
+                        || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
+                if (isOk) {
+                    if (ev.getAction() == KeyEvent.ACTION_DOWN) {
+                        if (ev.getRepeatCount() == 0) {
+                            sectionLongPressHandled = false;
+                        } else if (ev.getRepeatCount() >= 1 && !sectionLongPressHandled) {
+                            sectionLongPressHandled = true;
+                            int pos = groupsView.getSelectedItemPosition();
+                            if (pos >= 0) toggleSectionFav(pos + 2);
+                            return true;
+                        }
+                    } else if (ev.getAction() == KeyEvent.ACTION_UP) {
+                        if (sectionLongPressHandled) {
+                            sectionLongPressHandled = false;
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            });
         }
 
-        grid.setOnItemClickListener((p, v, pos, id) -> play(pos));
+        grid.setOnItemClickListener((p, v, pos, id) -> {
+            if (gridLongPressHandled) {
+                gridLongPressHandled = false;
+                return;
+            }
+            play(pos);
+        });
         grid.setOnItemLongClickListener((p, v, pos, id) -> {
+            gridLongPressHandled = true;
             toggleFav(channelAdapter.getItem(pos));
             return true;
         });
         grid.setOnKeyListener((v, code, ev) -> {
+            // ▶ en el último recuadro de una fila (o el último canal) salta al PiP
+            if (ev.getAction() == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_DPAD_RIGHT
+                    && pipBox != null && pipBox.getVisibility() == View.VISIBLE) {
+                int pos = grid.getSelectedItemPosition();
+                int cols = grid.getNumColumns();
+                int count = channelAdapter != null ? channelAdapter.getCount() : 0;
+                if (pos >= 0 && cols > 0 && (pos % cols == cols - 1 || pos == count - 1)) {
+                    pipBox.requestFocus();
+                    return true;
+                }
+            }
             if (ev.getAction() == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_MENU) {
                 Object c = grid.getSelectedItem();
                 if (c != null) toggleFav((Channel) c);
                 return true;
+            }
+            boolean isOk = code == KeyEvent.KEYCODE_DPAD_CENTER
+                    || code == KeyEvent.KEYCODE_ENTER
+                    || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
+            if (isOk) {
+                if (ev.getAction() == KeyEvent.ACTION_DOWN) {
+                    if (ev.getRepeatCount() == 0) {
+                        gridLongPressHandled = false;
+                    } else if (ev.getRepeatCount() >= 1 && !gridLongPressHandled) {
+                        gridLongPressHandled = true;
+                        Object c = grid.getSelectedItem();
+                        if (c != null) toggleFav((Channel) c);
+                        return true;
+                    }
+                } else if (ev.getAction() == KeyEvent.ACTION_UP) {
+                    if (gridLongPressHandled) {
+                        gridLongPressHandled = false;
+                        return true;
+                    }
+                }
             }
             return false;
         });
@@ -341,11 +485,9 @@ public class MainActivity extends Activity {
         filterBtn.setOnKeyListener(topBarDownListener);
         refreshBtn.setOnKeyListener(topBarDownListener);
         optionsBtn.setOnKeyListener(topBarDownListener);
-        aboutBtn.setOnKeyListener(topBarDownListener);
 
         refreshBtn.setOnClickListener(v -> download(true, false));
         optionsBtn.setOnClickListener(v -> showOptionsDialog());
-        aboutBtn.setOnClickListener(v -> showAboutDialog());
 
         if (!groups.isEmpty()) {
             rebuildHorizontalTabs();
@@ -363,11 +505,6 @@ public class MainActivity extends Activity {
         if (loading) showLoading(true, I18n.tr("downloading"));
     }
 
-    /**
-     * Configura hacia dónde baja el foco desde TODA la barra superior (buscador y botones):
-     * si hay texto en el buscador, bajar desde cualquier elemento superior lleva directo al grid filtrado;
-     * si no hay texto, bajar coloca en "Todos" como es habitual.
-     */
     private void updateTopBarFocusDown(String q) {
         boolean hasQuery = q != null && !q.isEmpty();
         int targetId;
@@ -378,16 +515,16 @@ public class MainActivity extends Activity {
         } else {
             targetId = View.NO_ID;
         }
-        View[] topControls = { search, filterBtn, refreshBtn, optionsBtn, aboutBtn };
+        View[] topControls = { search, filterBtn, refreshBtn, optionsBtn };
         for (View v : topControls) {
             if (v != null) v.setNextFocusDownId(targetId);
         }
     }
 
-    // ---------------------------------------------------------------- PiP en Inicio (con audio)
+    // ---------------------------------------------------------------- PiP en Inicio (abajo a la derecha, con audio, fluido)
 
     private void setupPipView() {
-        if (pipBox == null || pipVideo == null) return;
+        if (pipBox == null || pipVideoContainer == null) return;
         pipBox.setOnFocusChangeListener((v, hasFocus) -> {
             if (pipHint != null) {
                 pipHint.setText(I18n.tr("pip_hint_home"));
@@ -415,6 +552,11 @@ public class MainActivity extends Activity {
             return true;
         });
         pipBox.setOnKeyListener((v, code, ev) -> {
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT && ev.getAction() == KeyEvent.ACTION_DOWN
+                    && grid != null && channelAdapter != null && channelAdapter.getCount() > 0) {
+                grid.requestFocus();
+                return true;
+            }
             boolean isOk = code == KeyEvent.KEYCODE_DPAD_CENTER
                     || code == KeyEvent.KEYCODE_ENTER
                     || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
@@ -436,24 +578,38 @@ public class MainActivity extends Activity {
             }
             return false;
         });
+    }
 
-        pipVideo.setOnPreparedListener(mp -> {
-            try {
-                // Con audio cuando está en el menú de inicio
-                mp.setVolume(1.0f, 1.0f);
-            } catch (Throwable ignored) { }
-        });
-        pipVideo.setOnErrorListener((mp, what, extra) -> true);
+    private void resetPipBoxTransform() {
+        if (pipBox == null) return;
+        pipBox.animate().cancel();
+        pipBox.setScaleX(1f);
+        pipBox.setScaleY(1f);
+        pipBox.setTranslationX(0f);
+        pipBox.setTranslationY(0f);
+        pipBox.setAlpha(1f);
+    }
+
+    private void applyPipBrightnessOverlay() {
+        if (pipBrightnessOverlay == null) return;
+        int pct = prefs != null ? prefs.getInt("player_brightness", 100) : 100;
+        float eff = (pct / 100.0f) * PlayerActivity.getSleepFadeFactor();
+        float alpha = Math.max(0f, Math.min(1f, 1.0f - eff));
+        pipBrightnessOverlay.setAlpha(alpha);
     }
 
     private void updatePipPlayback() {
-        if (pipBox == null || pipVideo == null) return;
+        if (pipBox == null || pipVideoContainer == null) return;
+        pipAnimating = false;
+        resetPipBoxTransform();
+        applyPipBrightnessOverlay();
         Channel pip = Channel.pipChannel;
         if (pip == null) {
-            pipVideo.stopPlayback();
+            PipController.stopAndRelease();
             pipBox.setVisibility(View.GONE);
             if (groupsView != null) groupsView.setNextFocusDownId(View.NO_ID);
             if (grid != null) grid.setNextFocusDownId(View.NO_ID);
+            ensureValidFocusInMain();
             return;
         }
         if (pipTitle != null) pipTitle.setText(pip.name);
@@ -463,45 +619,136 @@ public class MainActivity extends Activity {
         }
         pipBox.setVisibility(View.VISIBLE);
         if (groupsView != null) groupsView.setNextFocusDownId(R.id.pip_box);
-        pipVideo.stopPlayback();
-        pipVideo.setVideoURI(Uri.parse(pip.url), pip.headers());
-        pipVideo.start();
+        if (grid != null) grid.setNextFocusDownId(R.id.pip_box);
+        PipController.attach(this, pipVideoContainer, pip, false);
+    }
+
+    private void ensureValidFocusInMain() {
+        View currentFocus = getCurrentFocus();
+        if (currentFocus != null && currentFocus != mainRoot
+                && currentFocus.getVisibility() == View.VISIBLE && currentFocus.isShown()) {
+            return;
+        }
+        forceValidFocusInMain();
+    }
+
+    private void forceValidFocusInMain() {
+        final View target;
+        if (grid != null && channelAdapter != null && channelAdapter.getCount() > 0) {
+            target = grid;
+        } else if (btnGroupTodos != null) {
+            target = btnGroupTodos;
+        } else if (groupsTabs != null && groupsTabs.getChildCount() > 0) {
+            target = groupsTabs.getChildAt(0);
+        } else if (search != null) {
+            target = search;
+        } else {
+            return;
+        }
+        target.requestFocus();
+        target.post(target::requestFocus);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent ev) {
+        if (ev.getAction() == KeyEvent.ACTION_DOWN) {
+            int code = ev.getKeyCode();
+            if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+                    || code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                View cur = getCurrentFocus();
+                if (cur == null || cur == mainRoot || !cur.isShown()
+                        || (cur == pipBox && (pipBox == null || pipBox.getVisibility() != View.VISIBLE))) {
+                    forceValidFocusInMain();
+                    return true;
+                }
+            }
+        }
+        return super.dispatchKeyEvent(ev);
     }
 
     private void openPipFullscreen() {
-        Channel pip = Channel.pipChannel;
-        if (pip == null) return;
-        Channel.pipChannel = null;
-        if (pipVideo != null) pipVideo.stopPlayback();
-        if (pipBox != null) pipBox.setVisibility(View.GONE);
+        final Channel pip = Channel.pipChannel;
+        if (pip == null || pipAnimating) return;
 
-        List<Channel> playList = channelAdapter != null && !channelAdapter.items.isEmpty()
+        final List<Channel> playList = channelAdapter != null && !channelAdapter.items.isEmpty()
                 ? new ArrayList<>(channelAdapter.items)
                 : new ArrayList<>(all);
-        int idx = -1;
+        int foundIdx = -1;
         for (int i = 0; i < playList.size(); i++) {
             if (playList.get(i).url.equals(pip.url)) {
-                idx = i;
+                foundIdx = i;
                 break;
             }
         }
-        if (idx < 0) {
+        if (foundIdx < 0) {
             playList.add(0, pip);
-            idx = 0;
+            foundIdx = 0;
         }
-        Channel.playing = playList;
-        startActivity(new Intent(this, PlayerActivity.class).putExtra("index", idx));
+        final int targetIdx = foundIdx;
+
+        final Runnable launchPlayer = () -> {
+            pipAnimating = false;
+            Channel.pipChannel = null;
+            PipController.stopAndRelease();
+            if (pipBox != null) {
+                resetPipBoxTransform();
+                pipBox.setVisibility(View.GONE);
+            }
+            if (groupsView != null) groupsView.setNextFocusDownId(View.NO_ID);
+            if (grid != null) grid.setNextFocusDownId(View.NO_ID);
+            ensureValidFocusInMain();
+            Channel.playing = playList;
+            focusPipOnReturn = true;
+            startActivity(new Intent(MainActivity.this, PlayerActivity.class).putExtra("index", targetIdx));
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        };
+
+        // Transición animada del PiP hasta ocupar el tamaño de pantalla completa
+        if (pipBox != null && pipBox.getVisibility() == View.VISIBLE
+                && mainRoot != null && pipBox.getWidth() > 0 && pipBox.getHeight() > 0
+                && mainRoot.getWidth() > 0 && mainRoot.getHeight() > 0) {
+            pipAnimating = true;
+            if (pipHint != null) pipHint.setVisibility(View.GONE);
+            if (pipTitle != null) pipTitle.setVisibility(View.GONE);
+            float rw = mainRoot.getWidth();
+            float rh = mainRoot.getHeight();
+            float pw = pipBox.getWidth();
+            float ph = pipBox.getHeight();
+            float sx = rw / pw;
+            float sy = rh / ph;
+            float pipCenterX = pipBox.getX() + pw * 0.5f;
+            float pipCenterY = pipBox.getY() + ph * 0.5f;
+            float tx = (rw * 0.5f) - pipCenterX;
+            float ty = (rh * 0.5f) - pipCenterY;
+            pipBox.bringToFront();
+            pipBox.animate()
+                    .translationX(tx)
+                    .translationY(ty)
+                    .scaleX(sx)
+                    .scaleY(sy)
+                    .setDuration(220L)
+                    .withEndAction(() -> {
+                        if (pipTitle != null) pipTitle.setVisibility(View.VISIBLE);
+                        launchPlayer.run();
+                    })
+                    .start();
+        } else {
+            launchPlayer.run();
+        }
     }
 
     private void closePip() {
+        pipAnimating = false;
         Channel.pipChannel = null;
-        if (pipVideo != null) pipVideo.stopPlayback();
-        if (pipBox != null) {
-            boolean hadFocus = pipBox.hasFocus();
-            pipBox.setVisibility(View.GONE);
-            if (hadFocus && btnGroupTodos != null) btnGroupTodos.requestFocus();
-        }
+        PipController.stopAndRelease();
         if (groupsView != null) groupsView.setNextFocusDownId(View.NO_ID);
+        if (grid != null) grid.setNextFocusDownId(View.NO_ID);
+        if (pipBox != null) {
+            pipBox.clearFocus();
+            resetPipBoxTransform();
+            pipBox.setVisibility(View.GONE);
+        }
+        forceValidFocusInMain();
     }
 
     private void scheduleShowGroup(final int groupIdx) {
@@ -514,7 +761,6 @@ public class MainActivity extends Activity {
         updateFilterButton();
         if (refreshBtn != null) refreshBtn.setText(I18n.tr("refresh"));
         if (optionsBtn != null) optionsBtn.setText(I18n.tr("options"));
-        if (aboutBtn != null) aboutBtn.setText(I18n.tr("about"));
         if (search != null) search.setHint(I18n.tr("search_hint"));
         if (todosNameView != null) todosNameView.setText(I18n.tr("all"));
         if (footerHint != null) {
@@ -555,25 +801,40 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        loadProfilePreferences();
+        applyUiStrings();
         if (!all.isEmpty()) {
-            favs = new HashSet<>(prefs.getStringSet("favs", Collections.<String>emptySet()));
-            refreshFavorites();
+            String preserveKey = (currentGroup >= 0 && currentGroup < groups.size())
+                    ? groups.get(currentGroup).key
+                    : null;
+            rebuildGroupsList(preserveKey);
+            refreshVisible();
         }
         updatePipPlayback();
+        ensureValidFocusInMain();
+        if (focusPipOnReturn) {
+            focusPipOnReturn = false;
+            if (Channel.pipChannel != null && pipBox != null && pipBox.getVisibility() == View.VISIBLE) {
+                pipBox.requestFocus();
+                pipBox.post(pipBox::requestFocus);
+            }
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        if (pipVideo != null && pipVideo.isPlaying()) {
-            pipVideo.stopPlayback();
-        }
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
         checker.setListener(null);
+        if (isFinishing()) {
+            Channel.pipChannel = null;
+            PipController.stopAndRelease();
+            PlayerActivity.clearGlobalSleep();
+        }
     }
 
     @Override
@@ -583,14 +844,29 @@ public class MainActivity extends Activity {
             if (btnGroupTodos != null) btnGroupTodos.requestFocus();
             return;
         }
-        super.onBackPressed();
+        // Si PiP está abierto en el menú, el botón Back regresa al PiP (lo restaura a pantalla completa)
+        if (Channel.pipChannel != null && !pipAnimating) {
+            openPipFullscreen();
+            return;
+        }
+        // Doble toque en Back para cerrar la aplicación
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastBackPressElapsedMs < BACK_DOUBLE_TAP_MS) {
+            super.onBackPressed();
+            return;
+        }
+        lastBackPressElapsedMs = now;
+        toast(I18n.tr("back_exit_toast"));
     }
 
     // ---------------------------------------------------------------- datos
 
     private String playlistUrl() { return prefs.getString("url", DEFAULT_URL); }
 
-    private File cacheFile() { return new File(getFilesDir(), "playlist.m3u"); }
+    private File cacheFile() {
+        int pId = Profiles.getActiveId(this);
+        return new File(getFilesDir(), pId <= 0 ? "playlist.m3u" : ("playlist_p" + pId + ".m3u"));
+    }
 
     private void loadInitial() {
         final File cache = cacheFile();
@@ -611,11 +887,15 @@ public class MainActivity extends Activity {
     }
 
     private void reloadCachedCategoriesForLanguage() {
-        final File cache = cacheFile();
-        if (!cache.exists()) {
+        if (!all.isEmpty()) {
+            for (Channel c : all) {
+                c.groups = M3u.translateGroupKeys(c.groupKeys);
+            }
             setChannels(all);
             return;
         }
+        final File cache = cacheFile();
+        if (!cache.exists()) return;
         new Thread(() -> {
             List<Channel> list = null;
             try { list = M3u.parse(cache); } catch (IOException ignored) { }
@@ -623,13 +903,12 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 if (isFinishing()) return;
                 if (res != null && !res.isEmpty()) setChannels(res);
-                else setChannels(all);
             });
         }).start();
     }
 
     private void download(final boolean manual, final boolean fallbackToDefaultOnFail) {
-        if (loading) return;
+        final int token = ++downloadToken;
         loading = true;
         showLoading(true, I18n.tr("downloading"));
         final String url = playlistUrl();
@@ -638,20 +917,35 @@ public class MainActivity extends Activity {
             String err = null;
             boolean usedFallbackUrl = false;
             try {
-                File tmp = new File(getFilesDir(), "playlist.tmp");
+                File tmp = new File(getFilesDir(), "playlist_" + token + ".tmp");
                 Net.download(url, tmp);
+                if (token != downloadToken) {
+                    tmp.delete();
+                    return;
+                }
                 list = M3u.parse(tmp);
-                if (list.isEmpty()) throw new IOException("0 channels");
+                if (list.isEmpty()) {
+                    tmp.delete();
+                    throw new IOException("0 channels");
+                }
                 File f = cacheFile();
                 f.delete();
-                if (!tmp.renameTo(f)) throw new IOException("Write error");
+                if (!tmp.renameTo(f)) {
+                    tmp.delete();
+                    throw new IOException("Write error");
+                }
                 prefs.edit().putLong("updated", System.currentTimeMillis()).apply();
             } catch (Exception e) {
+                if (token != downloadToken) return;
                 err = e.getMessage() != null ? e.getMessage() : e.toString();
                 if (fallbackToDefaultOnFail && !DEFAULT_URL.equals(url)) {
                     try {
-                        File tmp = new File(getFilesDir(), "playlist.tmp");
+                        File tmp = new File(getFilesDir(), "playlist_fb_" + token + ".tmp");
                         Net.download(DEFAULT_URL, tmp);
+                        if (token != downloadToken) {
+                            tmp.delete();
+                            return;
+                        }
                         list = M3u.parse(tmp);
                         if (!list.isEmpty()) {
                             File f = cacheFile();
@@ -664,6 +958,8 @@ public class MainActivity extends Activity {
                                     .putLong("updated", System.currentTimeMillis())
                                     .apply();
                             usedFallbackUrl = true;
+                        } else {
+                            tmp.delete();
                         }
                     } catch (Exception ignored) { }
                 }
@@ -672,7 +968,7 @@ public class MainActivity extends Activity {
             final String error = err;
             final boolean fallbackTriggered = usedFallbackUrl;
             ui.post(() -> {
-                if (isFinishing()) return;
+                if (isFinishing() || token != downloadToken) return;
                 loading = false;
                 showLoading(false, null);
                 if (res != null) {
@@ -694,25 +990,123 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void setChannels(List<Channel> list) {
-        all = list;
-        groups.clear();
-        // Index 0: All | Index 1: ★ Favorites (to the right of All)
-        groups.add(new Group(I18n.tr("all"), all, false));
-        groups.add(new Group("★", favoriteList(), true));
-        Map<String, List<Channel>> byGroup = new TreeMap<>(Collator.getInstance(new Locale(I18n.currentLang())));
+    private List<Channel> favChannelsList() {
+        List<Channel> out = new ArrayList<>();
         for (Channel c : all) {
-            for (String g : c.groups) {
-                List<Channel> l = byGroup.get(g);
-                if (l == null) { l = new ArrayList<>(); byGroup.put(g, l); }
+            if (favs.contains(c.url)) out.add(c);
+        }
+        return out;
+    }
+
+    /** Canales pertenecientes al menos a una sección visible (filtrada). */
+    private List<Channel> filteredAllChannels() {
+        if (hiddenSections.isEmpty()) return all;
+        List<Channel> out = new ArrayList<>();
+        for (Channel c : all) {
+            String[] keys = (c.groupKeys != null && c.groupKeys.length > 0)
+                    ? c.groupKeys
+                    : M3u.parseGroupKeys(null);
+            for (String k : keys) {
+                if (!hiddenSections.contains(k.toLowerCase(Locale.ROOT))) {
+                    out.add(c);
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    private void rebuildGroupsList(String preserveGroupKey) {
+        groups.clear();
+        allDiscoveredSections.clear();
+        // Index 0: All ("Todos") — sólo canales de las secciones visibles/filtradas
+        groups.add(new Group("__all__", I18n.tr("all"), filteredAllChannels(), false));
+        // Index 1: Favorites ("Favoritos")
+        groups.add(new Group("__favs__", I18n.tr("favs_group"), favChannelsList(), false));
+
+        Map<String, List<Channel>> byKey = new HashMap<>();
+        Map<String, String> keyToDisplay = new HashMap<>();
+        for (Channel c : all) {
+            String[] keys = (c.groupKeys != null && c.groupKeys.length > 0)
+                    ? c.groupKeys
+                    : M3u.parseGroupKeys(null);
+            for (String k : keys) {
+                String normKey = k.toLowerCase(Locale.ROOT);
+                String display = I18n.category(normKey);
+                keyToDisplay.put(normKey, display);
+                List<Channel> l = byKey.get(normKey);
+                if (l == null) {
+                    l = new ArrayList<>();
+                    byKey.put(normKey, l);
+                }
                 l.add(c);
             }
         }
-        for (Map.Entry<String, List<Channel>> e : byGroup.entrySet()) {
-            groups.add(new Group(e.getKey(), e.getValue(), false));
+
+        final Collator collator = Collator.getInstance(new Locale(I18n.currentLang()));
+        Map<String, Group> groupMap = new HashMap<>();
+        List<Group> favSecList = new ArrayList<>();
+        List<Group> normalSecList = new ArrayList<>();
+
+        for (Map.Entry<String, List<Channel>> e : byKey.entrySet()) {
+            String k = e.getKey();
+            String disp = keyToDisplay.get(k);
+            boolean isFavSec = favSections.contains(k);
+            Group g = new Group(k, disp, e.getValue(), isFavSec);
+            groupMap.put(k, g);
+            if (isFavSec) favSecList.add(g);
+            else normalSecList.add(g);
         }
-        groupAdapter.notifyDataSetChanged();
-        if (!initialFocusSet || currentGroup >= groups.size()) {
+
+        Collections.sort(favSecList, (a, b) -> collator.compare(a.name, b.name));
+        Collections.sort(normalSecList, (a, b) -> collator.compare(a.name, b.name));
+
+        // Si el usuario tiene un orden personalizado de secciones, lo respetamos primero
+        Set<String> addedKeys = new HashSet<>();
+        if (!sectionOrder.isEmpty()) {
+            for (String k : sectionOrder) {
+                Group g = groupMap.get(k);
+                if (g != null && addedKeys.add(k)) {
+                    allDiscoveredSections.add(g);
+                }
+            }
+        }
+        for (Group g : favSecList) {
+            if (addedKeys.add(g.key)) allDiscoveredSections.add(g);
+        }
+        for (Group g : normalSecList) {
+            if (addedKeys.add(g.key)) allDiscoveredSections.add(g);
+        }
+
+        for (Group g : allDiscoveredSections) {
+            if (!hiddenSections.contains(g.key)) {
+                groups.add(g);
+            }
+        }
+
+        if (preserveGroupKey != null) {
+            int found = -1;
+            for (int i = 0; i < groups.size(); i++) {
+                if (preserveGroupKey.equals(groups.get(i).key)) {
+                    found = i;
+                    break;
+                }
+            }
+            currentGroup = found >= 0 ? found : 0;
+        }
+        if (currentGroup < 0 || currentGroup >= groups.size()) {
+            currentGroup = 0;
+        }
+    }
+
+    private void setChannels(List<Channel> list) {
+        all = list;
+        String preserveKey = (currentGroup >= 0 && currentGroup < groups.size())
+                ? groups.get(currentGroup).key
+                : null;
+        rebuildGroupsList(preserveKey);
+        if (groupAdapter != null) groupAdapter.notifyDataSetChanged();
+        if (!initialFocusSet) {
             currentGroup = 0; // Always starts on "All"
         }
         rebuildHorizontalTabs();
@@ -723,18 +1117,65 @@ public class MainActivity extends Activity {
             focusTodosCategory();
         }
         updateCheckSummary();
-        checker.start(all);
+        if (autoHideDead) {
+            checker.start(all);
+        }
+    }
+
+    /** Alterna una sección como favorita al mantener presionado OK (o pulsar MENU) y la sube justo debajo de Todos/Favoritos. */
+    private void toggleSectionFav(int groupIdx) {
+        if (groupIdx < 2 || groupIdx >= groups.size()) return;
+        Group target = groups.get(groupIdx);
+        String key = target.key;
+        String displayName = target.name;
+        if (favSections.remove(key)) {
+            toast(I18n.tr("sec_fav_removed") + displayName);
+        } else {
+            favSections.add(key);
+            toast(I18n.tr("sec_fav_added") + displayName);
+            if (!sectionOrder.isEmpty()) {
+                sectionOrder.remove(key);
+                sectionOrder.add(0, key);
+                prefs.edit().putString("section_order", serializeOrderList(sectionOrder)).apply();
+            }
+        }
+        prefs.edit().putStringSet("fav_sections", new HashSet<>(favSections)).apply();
+
+        rebuildGroupsList(key);
+        if (groupAdapter != null) groupAdapter.notifyDataSetChanged();
+        rebuildHorizontalTabs();
+
+        int newGroupIdx = 0;
+        for (int i = 2; i < groups.size(); i++) {
+            if (key.equals(groups.get(i).key)) {
+                newGroupIdx = i;
+                break;
+            }
+        }
+        if (newGroupIdx >= 2) {
+            currentGroup = newGroupIdx;
+            final int listPos = newGroupIdx - 2;
+            showGroup(currentGroup);
+            if (groupsView != null) {
+                groupsView.setItemChecked(listPos, true);
+                groupsView.setSelection(listPos);
+                groupsView.requestFocus();
+                groupsView.post(() -> {
+                    groupsView.setSelection(listPos);
+                    groupAdapter.notifyDataSetChanged();
+                });
+            }
+        } else {
+            updateSidebarHeaderState();
+        }
     }
 
     private void updateSidebarHeaderState() {
-        if (groups.isEmpty()) return;
+        if (groups.size() < 2) return;
         if (todosNameView != null) todosNameView.setText(I18n.tr("all"));
         if (todosCountView != null) todosCountView.setText(String.valueOf(visibleCount(groups.get(0).items)));
         if (btnGroupTodos != null) btnGroupTodos.setActivated(currentGroup == 0);
-        if (btnGroupFav != null) btnGroupFav.setActivated(currentGroup == 1);
-        if (favGroupIcon != null) {
-            favGroupIcon.setImageResource(R.drawable.ic_star);
-        }
+        if (btnGroupFavs != null) btnGroupFavs.setActivated(currentGroup == 1);
         if (groupsView != null) {
             if (currentGroup >= 2) {
                 groupsView.setItemChecked(currentGroup - 2, true);
@@ -743,7 +1184,7 @@ public class MainActivity extends Activity {
                 if (checked >= 0) groupsView.setItemChecked(checked, false);
             }
             if (currentGroup == 0) grid.setNextFocusLeftId(R.id.btn_group_todos);
-            else if (currentGroup == 1) grid.setNextFocusLeftId(R.id.btn_group_fav);
+            else if (currentGroup == 1) grid.setNextFocusLeftId(R.id.btn_group_favs);
             else grid.setNextFocusLeftId(R.id.groups);
         }
     }
@@ -755,36 +1196,54 @@ public class MainActivity extends Activity {
         int padH = (int) (13 * d);
         int padV = (int) (7 * d);
         int margin = (int) (6 * d);
+
+        // Tab 0: All ("Todos"), Tab 1: Favorites ("Favoritos"), Tabs 2..N: Visible categories
         for (int i = 0; i < groups.size(); i++) {
-            final int pos = i;
-            Group g = groups.get(i);
-            TextView tab = new TextView(this);
-            tab.setTypeface(Fonts.get(this));
-            tab.setText(g.isFavGroup ? "★" : (g.name + "  " + visibleCount(g.items)));
-            tab.setTextSize(14);
-            tab.setSingleLine(true);
-            tab.setGravity(Gravity.CENTER);
-            tab.setPadding(padH, padV, padH, padV);
-            tab.setFocusable(true);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) lp.setMarginStart(margin);
-            tab.setLayoutParams(lp);
-            styleHorizontalTab(this, tab, i == currentGroup, g.isFavGroup);
-            tab.setOnClickListener(v -> showGroup(pos));
-            groupsTabs.addView(tab);
+            addHorizontalCategoryTab(i, groups.get(i), padH, padV, i == 0 ? 0 : margin);
         }
+    }
+
+    private void addHorizontalCategoryTab(final int pos, Group g, int padH, int padV, int marginStart) {
+        TextView tab = new TextView(this);
+        tab.setTypeface(Fonts.get(this));
+        String prefix = (pos == 1 || g.isFavSection) ? "★ " : "";
+        tab.setText(prefix + g.name + "  " + visibleCount(g.items));
+        tab.setTextSize(14);
+        tab.setSingleLine(true);
+        tab.setGravity(Gravity.CENTER);
+        tab.setPadding(padH, padV, padH, padV);
+        tab.setFocusable(true);
+        tab.setTag(pos);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (marginStart > 0) lp.setMarginStart(marginStart);
+        tab.setLayoutParams(lp);
+        styleHorizontalTab(this, tab, pos == currentGroup, pos == 1 || g.isFavSection);
+        tab.setOnClickListener(v -> showGroup(pos));
+        if (pos >= 2) {
+            tab.setOnLongClickListener(v -> {
+                toggleSectionFav(pos);
+                return true;
+            });
+        }
+        groupsTabs.addView(tab);
     }
 
     private void updateHorizontalTabsSelection() {
         if (groupsTabs == null) return;
-        int n = Math.min(groupsTabs.getChildCount(), groups.size());
-        for (int i = 0; i < n; i++) {
-            TextView tab = (TextView) groupsTabs.getChildAt(i);
-            Group g = groups.get(i);
-            tab.setText(g.isFavGroup ? "★" : (g.name + "  " + visibleCount(g.items)));
-            styleHorizontalTab(this, tab, i == currentGroup, g.isFavGroup);
-            if (i == currentGroup && groupsScroll != null) {
+        int count = groupsTabs.getChildCount();
+        for (int i = 0; i < count; i++) {
+            View child = groupsTabs.getChildAt(i);
+            Object tag = child.getTag();
+            if (!(tag instanceof Integer) || !(child instanceof TextView)) continue;
+            int groupIdx = (Integer) tag;
+            if (groupIdx < 0 || groupIdx >= groups.size()) continue;
+            TextView tab = (TextView) child;
+            Group g = groups.get(groupIdx);
+            String prefix = (groupIdx == 1 || g.isFavSection) ? "★ " : "";
+            tab.setText(prefix + g.name + "  " + visibleCount(g.items));
+            styleHorizontalTab(this, tab, groupIdx == currentGroup, groupIdx == 1 || g.isFavSection);
+            if (groupIdx == currentGroup && groupsScroll != null) {
                 final View target = tab;
                 groupsScroll.post(() -> {
                     int scrollX = target.getLeft() - (groupsScroll.getWidth() - target.getWidth()) / 2;
@@ -795,22 +1254,37 @@ public class MainActivity extends Activity {
     }
 
     private static void styleHorizontalTab(Context c, TextView tab, boolean active, boolean isFav) {
-        tab.setBackgroundColor(active ? 0xFF00B4F5 : 0xFF1A1F2B);
-        Fonts.setBoldState(tab, Fonts.get(c), Fonts.getBold(c), active);
-        if (isFav) {
+        tab.setBackgroundResource(R.drawable.group_bg);
+        tab.setActivated(active);
+        Fonts.setBoldState(tab, Fonts.get(c), Fonts.getBold(c), active || tab.hasFocus());
+        if (isFav && !active && !tab.hasFocus()) {
             tab.setTextColor(0xFFFFB900);
         } else {
-            tab.setTextColor(active ? 0xFF000000 : 0xFF8E96A8);
+            tab.setTextColor(BTN_TEXT_COLORS);
         }
     }
 
-    /** Canales que se muestran según el filtro «Active only». */
+    /** Canales que se muestran según el filtro «Sólo activos» y el toggle «Mostrar canales favoritos arriba». */
     private List<Channel> visible(List<Channel> l) {
+        List<Channel> base;
         if (!hideDead) {
-            return new ArrayList<>(l);
+            base = new ArrayList<>(l);
+        } else {
+            base = new ArrayList<>(l.size());
+            for (Channel c : l) if (!checker.isDead(c.url)) base.add(c);
         }
-        List<Channel> base = new ArrayList<>(l.size());
-        for (Channel c : l) if (!checker.isDead(c.url)) base.add(c);
+        if (favsOnTop && !favs.isEmpty() && base.size() > 1) {
+            List<Channel> top = new ArrayList<>();
+            List<Channel> rest = new ArrayList<>(base.size());
+            for (Channel c : base) {
+                if (favs.contains(c.url)) top.add(c);
+                else rest.add(c);
+            }
+            if (!top.isEmpty() && !rest.isEmpty()) {
+                top.addAll(rest);
+                return top;
+            }
+        }
         return base;
     }
 
@@ -823,9 +1297,8 @@ public class MainActivity extends Activity {
 
     private void updateFilterButton() {
         if (filterBtn == null) return;
-        filterBtn.setText(I18n.tr(hideDead ? "only_active" : "all"));
-        filterBtn.setCompoundDrawablesWithIntrinsicBounds(
-                hideDead ? R.drawable.ic_check : R.drawable.ic_filter, 0, 0, 0);
+        filterBtn.setText(I18n.tr("filters"));
+        filterBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_filter, 0, 0, 0);
     }
 
     private void updateCheckSummary() {
@@ -837,8 +1310,9 @@ public class MainActivity extends Activity {
     }
 
     private void refreshVisible() {
-        if (groups.isEmpty()) return;
-        groups.set(0, new Group(I18n.tr("all"), all, false));
+        if (groups.size() < 2) return;
+        groups.set(0, new Group("__all__", I18n.tr("all"), filteredAllChannels(), false));
+        groups.set(1, new Group("__favs__", I18n.tr("favs_group"), favChannelsList(), false));
         groupAdapter.notifyDataSetChanged();
         updateSidebarHeaderState();
         updateHorizontalTabsSelection();
@@ -854,18 +1328,6 @@ public class MainActivity extends Activity {
         updateCheckSummary();
     }
 
-    private List<Channel> favoriteList() {
-        List<Channel> l = new ArrayList<>();
-        for (Channel c : all) if (favs.contains(c.url)) l.add(c);
-        return l;
-    }
-
-    private void refreshFavorites() {
-        if (groups.size() < 2) return;
-        groups.set(1, new Group("★", favoriteList(), true));
-        refreshVisible();
-    }
-
     private void toggleFav(Channel c) {
         if (c == null) return;
         if (favs.remove(c.url)) {
@@ -876,7 +1338,7 @@ public class MainActivity extends Activity {
         }
         prefs.edit().putStringSet("favs", new HashSet<>(favs)).apply();
         int sel = grid.getSelectedItemPosition();
-        refreshFavorites();
+        refreshVisible();
         if (sel >= 0 && sel < channelAdapter.getCount()) grid.setSelection(sel);
     }
 
@@ -897,14 +1359,15 @@ public class MainActivity extends Activity {
         List<Channel> items = visible(g.items);
         channelAdapter.set(items);
         int hidden = g.items.size() - items.size();
-        String title = g.isFavGroup ? "★" : g.name.toLowerCase(Locale.ROOT);
+        String title = ((pos == 1 || g.isFavSection) ? "★ " : "") + g.name.toLowerCase(Locale.ROOT);
         status.setText(title + "  ·  " + items.size() + I18n.tr("channels_word")
                 + (hidden > 0 ? "  (" + hidden + I18n.tr("hidden_word") + ")" : ""));
         if (items.isEmpty()) {
-            empty.setText(g.isFavGroup && g.items.isEmpty()
-                    ? I18n.tr("empty_favs")
-                    : hidden > 0 ? I18n.tr("empty_dead")
-                    : I18n.tr("empty_group"));
+            if (pos == 1) {
+                empty.setText(I18n.tr("empty_favs"));
+            } else {
+                empty.setText(hidden > 0 ? I18n.tr("empty_dead") : I18n.tr("empty_group"));
+            }
             empty.setVisibility(View.VISIBLE);
         } else {
             empty.setVisibility(View.GONE);
@@ -914,8 +1377,9 @@ public class MainActivity extends Activity {
     private void applySearch(String q) {
         if (q.isEmpty()) { showGroup(currentGroup); return; }
         String k = M3u.normalize(q);
-        List<Channel> res = new ArrayList<>();
-        for (Channel c : all) if (c.key.contains(k) && !(hideDead && checker.isDead(c.url))) res.add(c);
+        List<Channel> matched = new ArrayList<>();
+        for (Channel c : all) if (c.key.contains(k)) matched.add(c);
+        List<Channel> res = visible(matched);
         channelAdapter.set(res);
         updateTopBarFocusDown(q);
         status.setText(I18n.tr("search_label") + q + "»  ·  " + res.size() + I18n.tr("results_word"));
@@ -925,8 +1389,14 @@ public class MainActivity extends Activity {
 
     private void play(int pos) {
         if (pos < 0 || pos >= channelAdapter.getCount()) return;
-        if (pipVideo != null && pipVideo.isPlaying()) pipVideo.stopPlayback();
+        Channel target = channelAdapter.getItem(pos);
+        // Si el usuario presiona el mismo canal que ya está en PiP, restauramos la transmisión sin duplicar audio
+        if (target != null && Channel.pipChannel != null && target.url.equals(Channel.pipChannel.url)) {
+            openPipFullscreen();
+            return;
+        }
         Channel.playing = new ArrayList<>(channelAdapter.items);
+        focusPipOnReturn = true;
         startActivity(new Intent(this, PlayerActivity.class).putExtra("index", pos));
     }
 
@@ -941,89 +1411,612 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------------------------------------------------------------- Options & Settings (auto-save)
+    // ---------------------------------------------------------------- Metro Selector Component
 
-    private void showOptionsDialog() {
+    private static final class MetroSelector extends LinearLayout {
+        private final TextView labelView;
+        private List<String> items = new ArrayList<>();
+        private int selectedIndex = 0;
+        private String dialogTitle = "";
+        private Runnable onChanged;
+        private Runnable onLockedClick;
+        private boolean locked;
+
+        MetroSelector(Context ctx) {
+            super(ctx);
+            float d = ctx.getResources().getDisplayMetrics().density;
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setBackgroundResource(R.drawable.field_bg);
+            setFocusable(true);
+            setClickable(true);
+            int padH = (int) (10 * d);
+            int padV = (int) (6 * d);
+            setPadding(padH, padV, padH, padV);
+
+            labelView = new TextView(ctx);
+            labelView.setTextColor(0xFFFFFFFF);
+            labelView.setTextSize(14);
+            labelView.setSingleLine(true);
+            addView(labelView, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView arrow = new TextView(ctx);
+            arrow.setText("▾");
+            arrow.setTextColor(0xFF00B4F5);
+            arrow.setTextSize(14);
+            LayoutParams alp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            alp.setMarginStart((int) (6 * d));
+            addView(arrow, alp);
+
+            setOnClickListener(v -> {
+                if (locked) {
+                    if (onLockedClick != null) onLockedClick.run();
+                } else {
+                    openPopup();
+                }
+            });
+        }
+
+        void setItems(List<String> list, int selIdx, String title) {
+            items = new ArrayList<>(list);
+            dialogTitle = title != null ? title : "";
+            setSelection(selIdx, false);
+        }
+
+        void setItems(String[] arr, int selIdx, String title) {
+            List<String> l = new ArrayList<>(arr.length);
+            Collections.addAll(l, arr);
+            setItems(l, selIdx, title);
+        }
+
+        void setSelection(int idx, boolean fireCallback) {
+            if (items.isEmpty()) {
+                selectedIndex = 0;
+                labelView.setText("");
+                return;
+            }
+            selectedIndex = Math.max(0, Math.min(items.size() - 1, idx));
+            labelView.setText(items.get(selectedIndex));
+            if (fireCallback && onChanged != null) onChanged.run();
+        }
+
+        int getSelectedItemPosition() {
+            return selectedIndex;
+        }
+
+        void setOnChangedListener(Runnable r) {
+            onChanged = r;
+        }
+
+        /** Bloqueado: sigue siendo enfocable (para mostrar su ayuda) pero OK ejecuta onLockedClick. */
+        void setLocked(boolean l) {
+            locked = l;
+            setAlpha(l ? 0.45f : 1f);
+        }
+
+        boolean isLocked() { return locked; }
+
+        void setOnLockedClickListener(Runnable r) { onLockedClick = r; }
+
+        private void openPopup() {
+            if (items.isEmpty()) return;
+            Modals.select(getContext(), dialogTitle, items, selectedIndex, pos -> {
+                if (pos != selectedIndex) setSelection(pos, true);
+            });
+        }
+    }
+
+    private MetroSelector toggleSelector(String title, boolean on) {
+        MetroSelector s = new MetroSelector(this);
+        s.setId(View.generateViewId());
+        s.setItems(new String[] { I18n.tr("disabled"), I18n.tr("enabled") }, on ? 1 : 0, title);
+        return s;
+    }
+
+    private static boolean isOn(MetroSelector s) {
+        return s.getSelectedItemPosition() == 1;
+    }
+
+    // ---------------------------------------------------------------- Diálogo Filtros (Secciones)
+
+    private boolean sectionsSelectionIsMixed(List<Group> order) {
+        boolean anyShown = false, anyHidden = false;
+        for (Group g : order) {
+            if (hiddenSections.contains(g.key)) anyHidden = true;
+            else anyShown = true;
+        }
+        return anyShown && anyHidden;
+    }
+
+    private void showFilterSectionsDialog() {
+        if (allDiscoveredSections.isEmpty()) return;
         float d = getResources().getDisplayMetrics().density;
-        int pad = (int) (20 * d);
+
+        final Modals.Frame frame = Modals.frame(this, I18n.tr("filter_sections_title"));
+        LinearLayout rootBox = frame.body;
+
+        TextView sub = new TextView(this);
+        sub.setText(I18n.tr("filter_sections_sub"));
+        sub.setTextSize(12);
+        sub.setTextColor(0xFF8E96A8);
+        sub.setPadding(0, 0, 0, (int) (10 * d));
+        rootBox.addView(sub);
+
+        LinearLayout quickRow = new LinearLayout(this);
+        quickRow.setOrientation(LinearLayout.HORIZONTAL);
+        quickRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        quickRow.setPadding(0, 0, 0, (int) (10 * d));
+
+        final Button btnAll = Modals.button(this, I18n.tr("select_all"));
+        btnAll.setTextSize(12);
+        quickRow.addView(btnAll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, (int) (34 * d)));
+
+        final Button btnNone = Modals.button(this, I18n.tr("deselect_all"));
+        btnNone.setTextSize(12);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, (int) (34 * d));
+        nlp.setMarginStart((int) (8 * d));
+        quickRow.addView(btnNone, nlp);
+        btnAll.setNextFocusRightId(btnNone.getId());
+        btnNone.setNextFocusLeftId(btnAll.getId());
+
+        rootBox.addView(quickRow);
 
         ScrollView scroll = new ScrollView(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackgroundColor(0xFF161B24);
-        box.setPadding(pad, pad, pad, pad);
-        scroll.addView(box);
+        scroll.setVerticalScrollBarEnabled(false);
+        final LinearLayout listContainer = new LinearLayout(this);
+        listContainer.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(listContainer);
+        rootBox.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (260 * d)));
 
-        final TextView header = new TextView(this);
-        header.setText(I18n.tr("opt_title"));
-        header.setTextSize(20);
-        header.setTextColor(0xFFFFFFFF);
-        header.setPadding(0, 0, 0, (int) (14 * d));
-        box.addView(header);
+        // Barra inferior: Restablecer (izquierda, pide confirmación) | Cerrar (derecha)
+        final Button resetSecBtn = frame.addStart(I18n.tr("reset"));
+        final Button closeSecBtn = frame.addEnd(I18n.tr("close"));
 
-        // 1. Application language
-        final TextView uiLangTitle = new TextView(this);
-        uiLangTitle.setText(I18n.tr("opt_ui_lang"));
-        uiLangTitle.setTextSize(13);
-        uiLangTitle.setTextColor(0xFF00B4F5);
-        box.addView(uiLangTitle);
+        // Tarjeta de ayuda lateral para Filtros
+        final HintPanel hp = attachHintCardToFrame(frame, 880, 560);
 
-        final Spinner uiLangSpinner = new Spinner(this);
+        final List<Group> workingOrder = new ArrayList<>(allDiscoveredSections);
+
+        final Runnable persistAndRebuild = () -> {
+            sectionOrder.clear();
+            for (Group g : workingOrder) sectionOrder.add(g.key);
+            prefs.edit()
+                    .putString("section_order", serializeOrderList(sectionOrder))
+                    .putStringSet("hidden_sections", new HashSet<>(hiddenSections))
+                    .apply();
+            String preserveKey = (currentGroup >= 0 && currentGroup < groups.size())
+                    ? groups.get(currentGroup).key
+                    : null;
+            rebuildGroupsList(preserveKey);
+            if (groupAdapter != null) groupAdapter.notifyDataSetChanged();
+            rebuildHorizontalTabs();
+            updateSidebarHeaderState();
+            showGroup(currentGroup);
+        };
+
+        final Runnable[] renderRows = new Runnable[1];
+        renderRows[0] = () -> {
+            listContainer.removeAllViews();
+            int n = workingOrder.size();
+            int[] cbIds = new int[n];
+            int[] upIds = new int[n];
+            int[] downIds = new int[n];
+            CheckBox[] cbs = new CheckBox[n];
+            Button[] ups = new Button[n];
+            Button[] downs = new Button[n];
+
+            for (int i = 0; i < n; i++) {
+                cbIds[i] = View.generateViewId();
+                upIds[i] = View.generateViewId();
+                downIds[i] = View.generateViewId();
+            }
+
+            for (int i = 0; i < n; i++) {
+                final int idx = i;
+                final Group g = workingOrder.get(i);
+
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, (int) (3 * d), 0, (int) (3 * d));
+
+                CheckBox cb = new CheckBox(MainActivity.this);
+                cb.setId(cbIds[i]);
+                cb.setText((g.isFavSection ? "★ " : "") + g.name + " (" + visibleCount(g.items) + ")");
+                cb.setTextColor(0xFFFFFFFF);
+                cb.setTextSize(14);
+                cb.setChecked(!hiddenSections.contains(g.key));
+                cb.setOnCheckedChangeListener((b, checked) -> {
+                    if (checked) hiddenSections.remove(g.key);
+                    else hiddenSections.add(g.key);
+                    persistAndRebuild.run();
+                });
+                cbs[i] = cb;
+                row.addView(cb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                Button upBtn = new Button(MainActivity.this);
+                upBtn.setId(upIds[i]);
+                upBtn.setText("▲");
+                upBtn.setTextSize(12);
+                upBtn.setTextColor(BTN_TEXT_COLORS);
+                upBtn.setBackgroundResource(R.drawable.btn_bg);
+                upBtn.setEnabled(idx > 0);
+                upBtn.setFocusable(idx > 0);
+                upBtn.setAlpha(idx > 0 ? 1f : 0.35f);
+                upBtn.setPadding(0, 0, 0, 0);
+                LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams((int) (36 * d), (int) (32 * d));
+                ulp.setMarginStart((int) (6 * d));
+                upBtn.setOnClickListener(v -> {
+                    if (idx > 0) {
+                        Collections.swap(workingOrder, idx, idx - 1);
+                        persistAndRebuild.run();
+                        final int newIdx = idx - 1;
+                        renderRows[0].run();
+                        listContainer.post(() -> {
+                            if (newIdx >= 0 && newIdx < listContainer.getChildCount()) {
+                                View targetRow = listContainer.getChildAt(newIdx);
+                                if (targetRow instanceof ViewGroup && ((ViewGroup) targetRow).getChildCount() > 1) {
+                                    View targetUp = ((ViewGroup) targetRow).getChildAt(1);
+                                    View targetDown = ((ViewGroup) targetRow).getChildAt(2);
+                                    if (targetUp.isEnabled()) targetUp.requestFocus();
+                                    else if (targetDown.isEnabled()) targetDown.requestFocus();
+                                }
+                            }
+                        });
+                    }
+                });
+                ups[i] = upBtn;
+                row.addView(upBtn, ulp);
+
+                Button downBtn = new Button(MainActivity.this);
+                downBtn.setId(downIds[i]);
+                downBtn.setText("▼");
+                downBtn.setTextSize(12);
+                downBtn.setTextColor(BTN_TEXT_COLORS);
+                downBtn.setBackgroundResource(R.drawable.btn_bg);
+                downBtn.setEnabled(idx < n - 1);
+                downBtn.setFocusable(idx < n - 1);
+                downBtn.setAlpha(idx < n - 1 ? 1f : 0.35f);
+                downBtn.setPadding(0, 0, 0, 0);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams((int) (36 * d), (int) (32 * d));
+                dlp.setMarginStart((int) (4 * d));
+                downBtn.setOnClickListener(v -> {
+                    if (idx < workingOrder.size() - 1) {
+                        Collections.swap(workingOrder, idx, idx + 1);
+                        persistAndRebuild.run();
+                        final int newIdx = idx + 1;
+                        renderRows[0].run();
+                        listContainer.post(() -> {
+                            if (newIdx >= 0 && newIdx < listContainer.getChildCount()) {
+                                View targetRow = listContainer.getChildAt(newIdx);
+                                if (targetRow instanceof ViewGroup && ((ViewGroup) targetRow).getChildCount() > 2) {
+                                    View targetDown = ((ViewGroup) targetRow).getChildAt(2);
+                                    View targetUp = ((ViewGroup) targetRow).getChildAt(1);
+                                    if (targetDown.isEnabled()) targetDown.requestFocus();
+                                    else if (targetUp.isEnabled()) targetUp.requestFocus();
+                                }
+                            }
+                        });
+                    }
+                });
+                downs[i] = downBtn;
+                row.addView(downBtn, dlp);
+
+                listContainer.addView(row);
+            }
+
+            // Foco explícito; bajar desde la última fila prioriza «Cerrar»
+            for (int i = 0; i < n; i++) {
+                int prevCb = i > 0 ? cbIds[i - 1] : btnAll.getId();
+                int nextCb = i < n - 1 ? cbIds[i + 1] : closeSecBtn.getId();
+                cbs[i].setNextFocusUpId(prevCb);
+                cbs[i].setNextFocusDownId(nextCb);
+                cbs[i].setNextFocusRightId(ups[i].isEnabled() ? upIds[i] : downIds[i]);
+
+                int prevUp = (i > 0 && ups[i - 1].isEnabled()) ? upIds[i - 1] : (i > 0 ? downIds[i - 1] : btnNone.getId());
+                int nextUp = (i < n - 1 && ups[i + 1].isEnabled()) ? upIds[i + 1] : closeSecBtn.getId();
+                ups[i].setNextFocusUpId(prevUp);
+                ups[i].setNextFocusDownId(nextUp);
+                ups[i].setNextFocusLeftId(cbIds[i]);
+                if (downs[i].isEnabled()) ups[i].setNextFocusRightId(downIds[i]);
+
+                int prevDown = (i > 0 && downs[i - 1].isEnabled()) ? downIds[i - 1] : btnNone.getId();
+                int nextDown = (i < n - 1 && downs[i + 1].isEnabled()) ? downIds[i + 1] : (i < n - 1 ? upIds[i + 1] : closeSecBtn.getId());
+                downs[i].setNextFocusUpId(prevDown);
+                downs[i].setNextFocusDownId(nextDown);
+                downs[i].setNextFocusLeftId(ups[i].isEnabled() ? upIds[i] : cbIds[i]);
+            }
+            if (n > 0) {
+                btnAll.setNextFocusDownId(cbIds[0]);
+                btnNone.setNextFocusDownId(cbIds[0]);
+                resetSecBtn.setNextFocusUpId(cbIds[n - 1]);
+                closeSecBtn.setNextFocusUpId(cbIds[n - 1]);
+            }
+
+            Fonts.apply(MainActivity.this, listContainer);
+            for (int i = 0; i < n; i++) {
+                final Group g = workingOrder.get(i);
+                attachHint(cbs[i], hp, g.name, I18n.tr("hint_filter_section"));
+                attachHint(ups[i], hp, I18n.tr("filter_sections_title"), I18n.tr("hint_filter_reorder"));
+                attachHint(downs[i], hp, I18n.tr("filter_sections_title"), I18n.tr("hint_filter_reorder"));
+            }
+        };
+
+        final Runnable selectAll = () -> {
+            hiddenSections.clear();
+            persistAndRebuild.run();
+            renderRows[0].run();
+        };
+        final Runnable selectNone = () -> {
+            for (Group g : workingOrder) hiddenSections.add(g.key);
+            persistAndRebuild.run();
+            renderRows[0].run();
+        };
+        // «Todas» / «Ninguna» piden confirmación sólo si hay secciones marcadas y desmarcadas a la vez
+        btnAll.setOnClickListener(v -> {
+            if (sectionsSelectionIsMixed(workingOrder)) {
+                Modals.confirm(this, I18n.tr("select_all"), I18n.tr("confirm_select_all"),
+                        I18n.tr("select_all"), selectAll);
+            } else {
+                selectAll.run();
+            }
+        });
+        btnNone.setOnClickListener(v -> {
+            if (sectionsSelectionIsMixed(workingOrder)) {
+                Modals.confirm(this, I18n.tr("deselect_all"), I18n.tr("confirm_deselect_all"),
+                        I18n.tr("deselect_all"), selectNone);
+            } else {
+                selectNone.run();
+            }
+        });
+
+        resetSecBtn.setOnClickListener(v -> Modals.confirm(this, I18n.tr("reset_confirm_title"),
+                I18n.tr("reset_filters_confirm"), I18n.tr("reset"), () -> {
+                    hiddenSections.clear();
+                    sectionOrder.clear();
+                    favSections.clear();
+                    prefs.edit()
+                            .remove("hidden_sections")
+                            .remove("section_order")
+                            .remove("fav_sections")
+                            .apply();
+                    rebuildGroupsList("__all__");
+                    if (groupAdapter != null) groupAdapter.notifyDataSetChanged();
+                    rebuildHorizontalTabs();
+                    updateSidebarHeaderState();
+                    showGroup(0);
+                    workingOrder.clear();
+                    workingOrder.addAll(allDiscoveredSections);
+                    renderRows[0].run();
+                    toast(I18n.tr("toast_reset"));
+                }));
+
+        closeSecBtn.setOnClickListener(v -> frame.dismiss());
+
+        renderRows[0].run();
+        frame.show();
+
+        hp.show(I18n.tr("filter_sections_title"), I18n.tr("hint_filter_section"), null);
+        attachHint(btnAll, hp, I18n.tr("select_all"), I18n.tr("hint_filter_mark_all"));
+        attachHint(btnNone, hp, I18n.tr("deselect_all"), I18n.tr("hint_filter_unmark_all"));
+        attachHint(resetSecBtn, hp, I18n.tr("reset"), I18n.tr("hint_filter_reset"));
+        attachHint(closeSecBtn, hp, I18n.tr("close"), I18n.tr("hint_close"));
+    }
+
+    private HintPanel attachHintCardToFrame(Modals.Frame frame, int wideDp, int narrowDp) {
+        final HintPanel hp = new HintPanel();
+        LinearLayout hintCard = new LinearLayout(this);
+        hintCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable hintBg = new GradientDrawable();
+        hintBg.setColor(Modals.BG);
+        hintBg.setStroke(Math.max(1, Modals.dp(this, 1)), 0xFF2B3548);
+        hintCard.setBackground(hintBg);
+        int hPad = Modals.dp(this, 16);
+        hintCard.setPadding(hPad, hPad, hPad, hPad);
+
+        hp.title = new TextView(this);
+        hp.title.setTextSize(15);
+        hp.title.setTextColor(0xFF00B4F5);
+        hp.title.setPadding(0, 0, 0, Modals.dp(this, 8));
+        hintCard.addView(hp.title);
+
+        hp.body = new TextView(this);
+        hp.body.setTextSize(13);
+        hp.body.setTextColor(0xFFB8C0D0);
+        hp.body.setLineSpacing(Modals.dp(this, 3), 1f);
+        hintCard.addView(hp.body);
+
+        hp.warn = new TextView(this);
+        hp.warn.setTextSize(13);
+        hp.warn.setTextColor(0xFFFF8C00);
+        hp.warn.setLineSpacing(Modals.dp(this, 3), 1f);
+        hp.warn.setPadding(0, Modals.dp(this, 10), 0, 0);
+        hp.warn.setVisibility(View.GONE);
+        hintCard.addView(hp.warn);
+
+        LinearLayout root = new LinearLayout(this);
+        float screenWdp = getResources().getConfiguration().screenWidthDp;
+        if (screenWdp >= 600) {
+            root.setOrientation(LinearLayout.HORIZONTAL);
+            root.addView(frame.card, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.65f));
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            hlp.setMarginStart(Modals.dp(this, 12));
+            root.addView(hintCard, hlp);
+            frame.widthPx = Modals.widthFor(this, wideDp);
+        } else {
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.addView(frame.card, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hlp.topMargin = Modals.dp(this, 10);
+            root.addView(hintCard, hlp);
+            frame.widthPx = Modals.widthFor(this, narrowDp);
+        }
+        frame.root = root;
+        return hp;
+    }
+
+    // ---------------------------------------------------------------- Opciones (General | Reproducción | Avanzado) + tarjeta de ayuda aparte
+
+    private static final int FOCUS_NONE = 0;
+    private static final int FOCUS_UI_LANG = 1;
+    private static final int FOCUS_UI_SIZE = 2;
+    private static final int FOCUS_PROFILE = 3;
+
+    private interface WarnSource { String get(); }
+
+    private static final class HintPanel {
+        TextView title, body, warn;
+
+        void show(String t, String b, String w) {
+            title.setText(t);
+            body.setText(b);
+            if (w == null || w.isEmpty()) {
+                warn.setVisibility(View.GONE);
+            } else {
+                warn.setText(w);
+                warn.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
+    private void attachHint(View v, HintPanel hp, String t, String b) {
+        attachHint(v, hp, t, b, null);
+    }
+
+    private void attachHint(View v, final HintPanel hp, final String t, final String b, final WarnSource warn) {
+        if (v == null) return;
+        final View.OnFocusChangeListener prev = v.getOnFocusChangeListener();
+        v.setOnFocusChangeListener((view, hasFocus) -> {
+            if (prev != null) prev.onFocusChange(view, hasFocus);
+            if (hasFocus) hp.show(t, b, warn != null ? warn.get() : null);
+        });
+        v.setOnHoverListener((view, ev) -> {
+            if (ev.getAction() != MotionEvent.ACTION_HOVER_EXIT) {
+                hp.show(t, b, warn != null ? warn.get() : null);
+            }
+            return false;
+        });
+    }
+
+    private TextView optLabel(String text, boolean first) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(13);
+        t.setTextColor(0xFF00B4F5);
+        t.setPadding(0, first ? 0 : Modals.dp(this, 10), 0, Modals.dp(this, 4));
+        return t;
+    }
+
+    private LinearLayout.LayoutParams fieldLp() {
+        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Modals.dp(this, 36));
+    }
+
+    private void showOptionsDialog() {
+        showOptionsDialog(0, FOCUS_NONE);
+    }
+
+    private void showOptionsDialog(final int initialTab, final int focusKey) {
+        final Modals.Frame frame = Modals.frame(this, I18n.tr("opt_title"));
+        final int dp6 = Modals.dp(this, 6);
+        final int dp36 = Modals.dp(this, 36);
+
+        // Pestañas: General | Reproducción | Avanzado (cambian al enfocarlas, sin confirmar)
+        LinearLayout tabsRow = new LinearLayout(this);
+        tabsRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabsRow.setPadding(0, 0, 0, Modals.dp(this, 12));
+        final String[] tabNames = { I18n.tr("tab_general"), I18n.tr("tab_playback"), I18n.tr("tab_advanced") };
+        final Button[] tabs = new Button[3];
+        for (int i = 0; i < 3; i++) {
+            Button tb = Modals.button(this, tabNames[i]);
+            tb.setBackgroundResource(R.drawable.group_bg);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp36);
+            if (i > 0) lp.setMarginStart(dp6);
+            tabsRow.addView(tb, lp);
+            tabs[i] = tb;
+        }
+        frame.body.addView(tabsRow);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        // Espacio inferior extra para que el teclado no recorte los campos al empujar el modal
+        col.setPadding(0, 0, 0, Modals.dp(this, 88));
+        scroll.addView(col);
+        int fixedScrollH = Math.min(Modals.dp(this, 320),
+                Math.round(getResources().getDisplayMetrics().heightPixels * 0.54f));
+        frame.body.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, fixedScrollH));
+
+        final LinearLayout[] secs = new LinearLayout[3];
+        for (int i = 0; i < 3; i++) {
+            secs[i] = new LinearLayout(this);
+            secs[i].setOrientation(LinearLayout.VERTICAL);
+            col.addView(secs[i], new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        // ================================================================ GENERAL
+        // Perfil: «Perfil n» + última opción «Añadir perfil»
+        secs[0].addView(optLabel(I18n.tr("profile_label"), true));
+        LinearLayout profRow = new LinearLayout(this);
+        profRow.setOrientation(LinearLayout.HORIZONTAL);
+        profRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        final MetroSelector profileSelector = new MetroSelector(this);
+        profileSelector.setId(View.generateViewId());
+        List<String> profItems = new ArrayList<>();
+        Collections.addAll(profItems, Profiles.getAllNames(this));
+        profItems.add(I18n.tr("profile_add_item"));
+        profileSelector.setItems(profItems, Profiles.getActiveIndex(this), I18n.tr("profile_label"));
+        profRow.addView(profileSelector, new LinearLayout.LayoutParams(0, dp36, 1f));
+
+        final Button renameProfileBtn = Modals.button(this, I18n.tr("profile_rename"));
+        renameProfileBtn.setTextSize(12);
+        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp36);
+        rblp.setMarginStart(dp6);
+        profRow.addView(renameProfileBtn, rblp);
+
+        final Button delProfileBtn = Modals.button(this, I18n.tr("profile_delete"));
+        delProfileBtn.setTextSize(12);
+        delProfileBtn.setVisibility(Profiles.getCount(this) > 1 ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams dblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp36);
+        dblp.setMarginStart(dp6);
+        profRow.addView(delProfileBtn, dblp);
+        secs[0].addView(profRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Idioma de la aplicación
+        secs[0].addView(optLabel(I18n.tr("opt_ui_lang"), false));
+        final MetroSelector uiLangSelector = new MetroSelector(this);
+        uiLangSelector.setId(View.generateViewId());
         String[] uiLangLabels = new String[I18n.UI_LANGUAGES.length];
-        String savedUiLang = prefs.getString("ui_lang", "en");
+        final String initialUiLang = prefs.getString("ui_lang", I18n.currentLang());
         int uiLangIdx = 0;
         for (int i = 0; i < I18n.UI_LANGUAGES.length; i++) {
             uiLangLabels[i] = I18n.UI_LANGUAGES[i][1];
-            if (I18n.UI_LANGUAGES[i][0].equals(savedUiLang)) uiLangIdx = i;
+            if (I18n.UI_LANGUAGES[i][0].equals(initialUiLang)) uiLangIdx = i;
         }
-        ArrayAdapter<String> uiLangAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, uiLangLabels);
-        uiLangSpinner.setAdapter(uiLangAdapter);
-        uiLangSpinner.setSelection(uiLangIdx, false);
-        box.addView(uiLangSpinner);
+        uiLangSelector.setItems(uiLangLabels, uiLangIdx, I18n.tr("opt_ui_lang"));
+        secs[0].addView(uiLangSelector, fieldLp());
 
-        // 2. Adaptive video quality
-        final TextView qTitle = new TextView(this);
-        qTitle.setText(I18n.tr("opt_quality"));
-        qTitle.setTextSize(13);
-        qTitle.setTextColor(0xFF00B4F5);
-        qTitle.setPadding(0, (int) (14 * d), 0, 0);
-        box.addView(qTitle);
+        // Tamaño de la interfaz (Pequeño 0.8 | Normal 1.0 | Grande 1.1)
+        secs[0].addView(optLabel(I18n.tr("ui_size_label"), false));
+        final MetroSelector uiSizeSelector = new MetroSelector(this);
+        uiSizeSelector.setId(View.generateViewId());
+        int savedScaleIdx = Math.max(0, Math.min(Fonts.UI_SCALE_VALUES.length - 1, prefs.getInt("ui_scale_idx", 1)));
+        uiSizeSelector.setItems(new String[] {
+                I18n.tr("ui_size_small"), I18n.tr("ui_size_normal"), I18n.tr("ui_size_large")
+        }, savedScaleIdx, I18n.tr("ui_size_label"));
+        secs[0].addView(uiSizeSelector, fieldLp());
 
-        final Spinner qSpinner = new Spinner(this);
-        String[] qualityLabels = {
-            I18n.tr("opt_q_auto"),
-            I18n.tr("opt_q_2160"),
-            I18n.tr("opt_q_1080"),
-            I18n.tr("opt_q_720"),
-            I18n.tr("opt_q_480"),
-            I18n.tr("opt_q_360")
-        };
-        final ArrayAdapter<String> qAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, qualityLabels);
-        qSpinner.setAdapter(qAdapter);
-        int savedQ = prefs.getInt("pref_quality", 1080);
-        int qIdx = 2;
-        for (int i = 0; i < QUALITY_VALUES.length; i++) {
-            if (QUALITY_VALUES[i] == savedQ) { qIdx = i; break; }
-        }
-        qSpinner.setSelection(qIdx, false);
-        box.addView(qSpinner);
-
-        // 3. IPTV channel catalog: [Default, Custom URL]
-        final TextView catTitle = new TextView(this);
-        catTitle.setText(I18n.tr("opt_iptv_lang"));
-        catTitle.setTextSize(13);
-        catTitle.setTextColor(0xFF00B4F5);
-        catTitle.setPadding(0, (int) (14 * d), 0, 0);
-        box.addView(catTitle);
-
-        final Spinner catModeSpinner = new Spinner(this);
-        String[] catModeLabels = { I18n.tr("opt_cat_default"), I18n.tr("opt_cat_custom") };
-        final ArrayAdapter<String> catModeAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, catModeLabels);
-        catModeSpinner.setAdapter(catModeAdapter);
-
+        // Catálogo de canales IPTV (bloqueado si «Usar URL personalizada» está activo en Avanzado)
+        secs[0].addView(optLabel(I18n.tr("opt_iptv_lang"), false));
         String currentUrl = playlistUrl();
         String savedLang = prefs.getString("iptv_lang", DEFAULT_LANG);
         int langIdx = 0;
@@ -1032,7 +2025,6 @@ public class MainActivity extends Activity {
             String code = IPTV_LANGUAGES[i][0];
             if (languageUrl(code).equals(currentUrl)) {
                 langIdx = i;
-                savedLang = code;
                 matchesPredefined = true;
                 break;
             } else if (code.equals(savedLang)) {
@@ -1040,198 +2032,330 @@ public class MainActivity extends Activity {
             }
         }
         String savedCatMode = prefs.getString("cat_mode", matchesPredefined ? "default" : "custom");
-        boolean isCustomMode = "custom".equals(savedCatMode) || !matchesPredefined;
-        catModeSpinner.setSelection(isCustomMode ? 1 : 0, false);
-        box.addView(catModeSpinner);
+        final boolean customMode = "custom".equals(savedCatMode) || !matchesPredefined;
 
-        // 3a. Default catalog language spinner
-        final Spinner langSpinner = new Spinner(this);
+        final MetroSelector langSelector = new MetroSelector(this);
+        langSelector.setId(View.generateViewId());
         String[] langLabels = new String[IPTV_LANGUAGES.length];
         for (int i = 0; i < IPTV_LANGUAGES.length; i++) langLabels[i] = IPTV_LANGUAGES[i][1];
-        ArrayAdapter<String> langAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, langLabels);
-        langSpinner.setAdapter(langAdapter);
-        langSpinner.setSelection(langIdx, false);
-        LinearLayout.LayoutParams lsp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lsp.topMargin = (int) (8 * d);
-        langSpinner.setLayoutParams(lsp);
-        box.addView(langSpinner);
+        langSelector.setItems(langLabels, langIdx, I18n.tr("opt_iptv_lang"));
+        secs[0].addView(langSelector, fieldLp());
 
-        // 3b. Custom URL container (input + Test button + status)
-        final LinearLayout customBox = new LinearLayout(this);
-        customBox.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cblp.topMargin = (int) (8 * d);
-        customBox.setLayoutParams(cblp);
+        // ================================================================ REPRODUCCIÓN
+        secs[1].addView(optLabel(I18n.tr("auto_pip_label"), true));
+        final MetroSelector autoPipSel = toggleSelector(I18n.tr("auto_pip_label"), prefs.getBoolean("auto_pip", true));
+        secs[1].addView(autoPipSel, fieldLp());
 
-        LinearLayout inputRow = new LinearLayout(this);
-        inputRow.setOrientation(LinearLayout.HORIZONTAL);
-        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        secs[1].addView(optLabel(I18n.tr("opt_quality"), false));
+        final MetroSelector qSelector = new MetroSelector(this);
+        qSelector.setId(View.generateViewId());
+        int savedQ = prefs.getInt("pref_quality", 0);
+        int qIdx = 0;
+        for (int i = 0; i < QUALITY_VALUES.length; i++) {
+            if (QUALITY_VALUES[i] == savedQ) { qIdx = i; break; }
+        }
+        qSelector.setItems(new String[] {
+                I18n.tr("opt_q_auto"), I18n.tr("opt_q_2160"), I18n.tr("opt_q_1440"), I18n.tr("opt_q_1080"),
+                I18n.tr("opt_q_720"), I18n.tr("opt_q_480"), I18n.tr("opt_q_360")
+        }, qIdx, I18n.tr("opt_quality"));
+        secs[1].addView(qSelector, fieldLp());
+
+        secs[1].addView(optLabel(I18n.tr("cc_default_label"), false));
+        final MetroSelector ccSel = toggleSelector(I18n.tr("cc_default_label"), prefs.getBoolean("cc_default_on", false));
+        secs[1].addView(ccSel, fieldLp());
+
+        // ================================================================ AVANZADO
+        secs[2].addView(optLabel(I18n.tr("opt_show_only_active"), true));
+        final MetroSelector onlyActiveSel = toggleSelector(I18n.tr("opt_show_only_active"), hideDead);
+        secs[2].addView(onlyActiveSel, fieldLp());
+
+        secs[2].addView(optLabel(I18n.tr("opt_hide_dead"), false));
+        final MetroSelector autoHideSel = toggleSelector(I18n.tr("opt_hide_dead"), autoHideDead);
+        secs[2].addView(autoHideSel, fieldLp());
+
+        secs[2].addView(optLabel(I18n.tr("opt_favs_top"), false));
+        final MetroSelector favsTopSel = toggleSelector(I18n.tr("opt_favs_top"), favsOnTop);
+        secs[2].addView(favsTopSel, fieldLp());
+
+        secs[2].addView(optLabel(I18n.tr("opt_custom_url_label"), false));
+        final MetroSelector customUrlSel = toggleSelector(I18n.tr("opt_custom_url_label"), customMode);
+        secs[2].addView(customUrlSel, fieldLp());
+
+        LinearLayout urlRow = new LinearLayout(this);
+        urlRow.setOrientation(LinearLayout.HORIZONTAL);
+        urlRow.setGravity(Gravity.CENTER_VERTICAL);
+        urlRow.setPadding(0, dp6, 0, 0);
 
         final EditText customIpInput = new EditText(this);
+        customIpInput.setId(View.generateViewId());
         customIpInput.setSingleLine(true);
         customIpInput.setHint(I18n.tr("opt_custom_ip_hint"));
         customIpInput.setTextColor(0xFFFFFFFF);
         customIpInput.setHintTextColor(0xFF8E96A8);
+        customIpInput.setTextSize(14);
         customIpInput.setBackgroundResource(R.drawable.field_bg);
-        int fieldPad = (int) (8 * d);
-        customIpInput.setPadding(fieldPad, fieldPad, fieldPad, fieldPad);
+        int fieldPad = Modals.dp(this, 8);
+        customIpInput.setPadding(fieldPad, 0, fieldPad, 0);
         String savedCustomIp = prefs.getString("custom_ip", "");
-        if (isCustomMode && savedCustomIp.isEmpty() && !matchesPredefined) {
-            savedCustomIp = currentUrl;
-        }
+        if (customMode && savedCustomIp.isEmpty() && !matchesPredefined) savedCustomIp = currentUrl;
         customIpInput.setText(savedCustomIp);
-        LinearLayout.LayoutParams eilp = new LinearLayout.LayoutParams(0, (int) (36 * d), 1f);
-        customIpInput.setLayoutParams(eilp);
-        inputRow.addView(customIpInput);
+        urlRow.addView(customIpInput, new LinearLayout.LayoutParams(0, dp36, 1f));
 
-        final Button testBtn = new Button(this);
-        testBtn.setText(I18n.tr("opt_test_btn"));
-        testBtn.setAllCaps(false);
-        testBtn.setTextSize(13);
-        testBtn.setTextColor(BTN_TEXT_COLORS);
-        testBtn.setBackgroundResource(R.drawable.btn_bg);
-        testBtn.setPadding((int) (12 * d), 0, (int) (12 * d), 0);
-        LinearLayout.LayoutParams tblp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, (int) (36 * d));
-        tblp.setMarginStart((int) (8 * d));
-        testBtn.setLayoutParams(tblp);
-        inputRow.addView(testBtn);
-        customBox.addView(inputRow);
+        final Button testBtn = Modals.button(this, I18n.tr("opt_test_btn"));
+        testBtn.setTextSize(12);
+        LinearLayout.LayoutParams tblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp36);
+        tblp.setMarginStart(dp6);
+        urlRow.addView(testBtn, tblp);
+        secs[2].addView(urlRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final TextView testResultView = new TextView(this);
         testResultView.setTextSize(12);
-        testResultView.setPadding(0, (int) (4 * d), 0, 0);
+        testResultView.setPadding(0, Modals.dp(this, 4), 0, 0);
         testResultView.setVisibility(View.GONE);
-        customBox.addView(testResultView);
-        box.addView(customBox);
+        secs[2].addView(testResultView);
 
-        langSpinner.setVisibility(isCustomMode ? View.GONE : View.VISIBLE);
-        customBox.setVisibility(isCustomMode ? View.VISIBLE : View.GONE);
+        // ================================================================ BARRA INFERIOR: Acerca de | Reestablecer ··· Cerrar
+        final Button aboutBtn = frame.addStart(I18n.tr("about"));
+        final Button resetBtn = frame.addStart(I18n.tr("reset"));
+        final Button closeBtn = frame.addEnd(I18n.tr("close"));
 
-        // 4. Automatically hide offline channels
-        final CheckBox hideDeadCheck = new CheckBox(this);
-        hideDeadCheck.setText(I18n.tr("opt_hide_dead"));
-        hideDeadCheck.setTextColor(0xFFFFFFFF);
-        hideDeadCheck.setChecked(hideDead);
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.topMargin = (int) (14 * d);
-        hideDeadCheck.setLayoutParams(hlp);
-        box.addView(hideDeadCheck);
+        // ================================================================ Tarjeta de ayuda (modal aparte, a la derecha)
+        final HintPanel hp = attachHintCardToFrame(frame, 940, 560);
 
-        Fonts.apply(this, box);
+        // ================================================================ Estado y navegación
+        final int[] activeTab = { Math.max(0, Math.min(2, initialTab)) };
+        final boolean[] reopening = { false };
+        final View[] firstOf = { profileSelector, autoPipSel, onlyActiveSel };
+        final View[] lastOf = new View[3];
 
-        // Auto-save listeners
-        uiLangSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            private boolean first = true;
-            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (first) { first = false; return; }
-                String newUiLang = I18n.UI_LANGUAGES[pos][0];
-                String prevLang = I18n.currentLang();
-                prefs.edit().putString("ui_lang", newUiLang).apply();
-                I18n.setLanguage(newUiLang);
-                applyUiStrings();
-                header.setText(I18n.tr("opt_title"));
-                uiLangTitle.setText(I18n.tr("opt_ui_lang"));
-                qTitle.setText(I18n.tr("opt_quality"));
-                catTitle.setText(I18n.tr("opt_iptv_lang"));
-                customIpInput.setHint(I18n.tr("opt_custom_ip_hint"));
-                testBtn.setText(I18n.tr("opt_test_btn"));
-                hideDeadCheck.setText(I18n.tr("opt_hide_dead"));
-                if (!prevLang.equals(I18n.currentLang())) {
-                    reloadCachedCategoriesForLanguage();
-                }
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) { }
-        });
+        final WarnSource catalogWarn = () -> langSelector.isLocked() ? I18n.tr("custom_url_locked_hint") : null;
 
-        qSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            private boolean first = true;
-            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (first) { first = false; return; }
-                int selQ = QUALITY_VALUES[pos];
-                prefs.edit().putInt("pref_quality", selQ).apply();
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) { }
-        });
+        final Runnable updateCustomUrlState = () -> {
+            boolean custom = isOn(customUrlSel);
+            langSelector.setLocked(custom);
+            customIpInput.setEnabled(custom);
+            customIpInput.setFocusable(custom);
+            customIpInput.setFocusableInTouchMode(custom);
+            customIpInput.setAlpha(custom ? 1f : 0.45f);
+            testBtn.setEnabled(custom);
+            testBtn.setFocusable(custom);
+            testBtn.setAlpha(custom ? 1f : 0.45f);
+            if (!custom) testResultView.setVisibility(View.GONE);
+        };
 
-        catModeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            private boolean first = true;
-            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (first) { first = false; return; }
-                boolean custom = (pos == 1);
-                langSpinner.setVisibility(custom ? View.GONE : View.VISIBLE);
-                customBox.setVisibility(custom ? View.VISIBLE : View.GONE);
-                prefs.edit().putString("cat_mode", custom ? "custom" : "default").apply();
-                if (!custom) {
-                    int lPos = langSpinner.getSelectedItemPosition();
-                    String code = IPTV_LANGUAGES[Math.max(0, lPos)][0];
-                    String targetUrl = languageUrl(code);
-                    boolean changed = !targetUrl.equals(playlistUrl());
-                    prefs.edit()
-                            .putString("iptv_lang", code)
-                            .putString("url", targetUrl)
-                            .apply();
-                    if (changed) download(true, true);
-                } else {
-                    String raw = customIpInput.getText().toString().trim();
-                    if (!raw.isEmpty()) {
-                        String targetUrl = normalizeCustomAddress(raw);
-                        boolean changed = !targetUrl.equals(playlistUrl());
-                        prefs.edit()
-                                .putString("custom_ip", raw)
-                                .putString("url", targetUrl)
-                                .apply();
-                        if (changed) download(true, true);
-                    }
-                }
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) { }
-        });
-
-        langSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            private boolean first = true;
-            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (first) { first = false; return; }
-                if (catModeSpinner.getSelectedItemPosition() != 0) return;
-                String code = IPTV_LANGUAGES[pos][0];
-                String targetUrl = languageUrl(code);
-                boolean changed = !targetUrl.equals(playlistUrl());
-                prefs.edit()
-                        .putString("cat_mode", "default")
-                        .putString("iptv_lang", code)
-                        .putString("url", targetUrl)
-                        .apply();
-                if (changed) download(true, true);
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) { }
-        });
-
-        final Runnable saveCustomUrlAction = () -> {
-            if (catModeSpinner.getSelectedItemPosition() != 1) return;
-            String raw = customIpInput.getText().toString().trim();
-            prefs.edit().putString("custom_ip", raw).apply();
-            if (!raw.isEmpty()) {
-                String targetUrl = normalizeCustomAddress(raw);
-                boolean changed = !targetUrl.equals(playlistUrl());
-                prefs.edit()
-                        .putString("cat_mode", "custom")
-                        .putString("url", targetUrl)
-                        .apply();
-                if (changed) download(true, true);
+        final Runnable refreshNav = () -> {
+            boolean custom = isOn(customUrlSel);
+            lastOf[0] = langSelector;
+            lastOf[1] = ccSel;
+            lastOf[2] = custom ? customIpInput : customUrlSel;
+            customUrlSel.setNextFocusDownId(custom ? customIpInput.getId() : closeBtn.getId());
+            customIpInput.setNextFocusUpId(customUrlSel.getId());
+            customIpInput.setNextFocusRightId(testBtn.getId());
+            customIpInput.setNextFocusDownId(closeBtn.getId());
+            testBtn.setNextFocusLeftId(customIpInput.getId());
+            testBtn.setNextFocusUpId(customUrlSel.getId());
+            testBtn.setNextFocusDownId(closeBtn.getId());
+            frame.setBarUpTarget(lastOf[activeTab[0]]);
+            for (int i = 0; i < 3; i++) {
+                tabs[i].setNextFocusDownId(firstOf[i].getId());
+                firstOf[i].setNextFocusUpId(tabs[i].getId());
             }
         };
 
+        final Runnable applyCatalog = () -> {
+            boolean custom = isOn(customUrlSel);
+            String raw = customIpInput.getText().toString().trim();
+            // La URL se recuerda aunque se desactive el modo personalizado
+            SharedPreferences.Editor ed = prefs.edit()
+                    .putString("cat_mode", custom ? "custom" : "default")
+                    .putString("custom_ip", raw);
+            String target;
+            if (custom) {
+                if (raw.isEmpty()) {
+                    ed.apply();
+                    return;
+                }
+                target = normalizeCustomAddress(raw);
+            } else {
+                String code = IPTV_LANGUAGES[Math.max(0, langSelector.getSelectedItemPosition())][0];
+                ed.putString("iptv_lang", code);
+                target = languageUrl(code);
+            }
+            boolean changed = !target.equals(playlistUrl());
+            ed.putString("url", target).apply();
+            if (changed) download(true, true);
+        };
+
+        final Modals.IntCallback reopen = focus -> {
+            reopening[0] = true;
+            frame.dismiss();
+            showOptionsDialog(activeTab[0], focus);
+        };
+
+        final Runnable showSectionHint = () -> {
+            int t = activeTab[0];
+            if (t == 0) hp.show(I18n.tr("profile_label"), I18n.tr("hint_profile"), null);
+            else if (t == 1) hp.show(I18n.tr("auto_pip_label"), I18n.tr("hint_auto_pip"), null);
+            else hp.show(I18n.tr("opt_show_only_active"), I18n.tr("hint_only_active"), null);
+        };
+
+        final Runnable switchTab = () -> {
+            int t = activeTab[0];
+            for (int i = 0; i < 3; i++) {
+                tabs[i].setActivated(i == t);
+                secs[i].setVisibility(i == t ? View.VISIBLE : View.GONE);
+            }
+            showSectionHint.run();
+            refreshNav.run();
+        };
+
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            tabs[i].setOnClickListener(v -> {
+                if (activeTab[0] != idx) {
+                    activeTab[0] = idx;
+                    switchTab.run();
+                }
+            });
+            tabs[i].setOnFocusChangeListener((v, has) -> {
+                if (!has) return;
+                if (activeTab[0] != idx) {
+                    activeTab[0] = idx;
+                    switchTab.run();
+                } else {
+                    showSectionHint.run();
+                }
+            });
+        }
+
+        // Bajar desde el último control de la sección lleva a «Cerrar» (y desde URL personalizada activada prioriza el input)
+        View.OnKeyListener downToClose = (v, code, ev) -> {
+            if (ev.getAction() != KeyEvent.ACTION_DOWN || code != KeyEvent.KEYCODE_DPAD_DOWN) return false;
+            if (v == customUrlSel && isOn(customUrlSel)) {
+                customIpInput.requestFocus();
+                return true;
+            }
+            closeBtn.requestFocus();
+            return true;
+        };
+        langSelector.setOnKeyListener(downToClose);
+        ccSel.setOnKeyListener(downToClose);
+        customUrlSel.setOnKeyListener(downToClose);
+        customIpInput.setOnKeyListener(downToClose);
+        testBtn.setOnKeyListener(downToClose);
+
+        // ================================================================ Acciones
+        profileSelector.setOnChangedListener(() -> {
+            int pos = profileSelector.getSelectedItemPosition();
+            int target;
+            if (pos >= Profiles.getCount(this)) {
+                target = Profiles.addProfile(this);
+            } else if (pos != Profiles.getActiveIndex(this)) {
+                target = pos;
+            } else {
+                return;
+            }
+            switchProfile(target);
+            setupViews(search != null ? search.getText().toString().trim() : "");
+            updatePipPlayback();
+            reopen.onPick(FOCUS_PROFILE);
+        });
+
+        renameProfileBtn.setOnClickListener(v -> {
+            final int activeIdx = Profiles.getActiveIndex(this);
+            boolean hasCustom = Profiles.hasCustomName(this, activeIdx);
+            Modals.input(this, I18n.tr("profile_rename_title"),
+                    hasCustom ? Profiles.getName(this, activeIdx) : "",
+                    hasCustom ? null : Profiles.getName(this, activeIdx),
+                    I18n.tr("save"), text -> {
+                        Profiles.setName(this, activeIdx, text);
+                        toast(I18n.tr("profile_renamed") + Profiles.getName(this, activeIdx));
+                        reopen.onPick(FOCUS_PROFILE);
+                    });
+        });
+
+        delProfileBtn.setOnClickListener(v -> {
+            if (Profiles.getCount(this) <= 1) return;
+            Modals.confirm(this, I18n.tr("profile_delete"), I18n.tr("profile_delete_confirm"),
+                    I18n.tr("profile_delete"), () -> {
+                        int newIdx = Profiles.removeActiveProfile(this);
+                        switchProfile(newIdx);
+                        setupViews(search != null ? search.getText().toString().trim() : "");
+                        updatePipPlayback();
+                        toast(I18n.tr("profile_deleted"));
+                        reopen.onPick(FOCUS_PROFILE);
+                    });
+        });
+
+        uiLangSelector.setOnChangedListener(() -> {
+            String code = I18n.UI_LANGUAGES[Math.max(0, uiLangSelector.getSelectedItemPosition())][0];
+            prefs.edit().putString("ui_lang", code).apply();
+            I18n.setLanguage(code);
+            applyUiStrings();
+            reloadCachedCategoriesForLanguage();
+            reopen.onPick(FOCUS_UI_LANG);
+        });
+
+        uiSizeSelector.setOnChangedListener(() -> {
+            int idx = Math.max(0, Math.min(Fonts.UI_SCALE_VALUES.length - 1, uiSizeSelector.getSelectedItemPosition()));
+            prefs.edit().putInt("ui_scale_idx", idx).apply();
+            setupViews(search != null ? search.getText().toString().trim() : "");
+            updatePipPlayback();
+            reopen.onPick(FOCUS_UI_SIZE);
+        });
+
+        langSelector.setOnChangedListener(applyCatalog);
+        // Si el catálogo está bloqueado por el modo URL, OK sobre él vuelve al catálogo
+        langSelector.setOnLockedClickListener(() -> customUrlSel.setSelection(0, true));
+
+        customUrlSel.setOnChangedListener(() -> {
+            updateCustomUrlState.run();
+            refreshNav.run();
+            applyCatalog.run();
+            if (langSelector.hasFocus()) {
+                hp.show(I18n.tr("opt_iptv_lang"), I18n.tr("hint_iptv_catalog"), catalogWarn.get());
+            }
+        });
+
+        autoPipSel.setOnChangedListener(() -> prefs.edit().putBoolean("auto_pip", isOn(autoPipSel)).apply());
+        qSelector.setOnChangedListener(() -> {
+            int qPos = Math.max(0, Math.min(QUALITY_VALUES.length - 1, qSelector.getSelectedItemPosition()));
+            prefs.edit().putInt("pref_quality", QUALITY_VALUES[qPos]).apply();
+        });
+        ccSel.setOnChangedListener(() -> prefs.edit().putBoolean("cc_default_on", isOn(ccSel)).apply());
+
+        onlyActiveSel.setOnChangedListener(() -> {
+            hideDead = isOn(onlyActiveSel);
+            prefs.edit().putBoolean("hideDead", hideDead).apply();
+            refreshVisible();
+            toast(I18n.tr(hideDead ? "toast_only_active" : "toast_show_all"));
+        });
+        autoHideSel.setOnChangedListener(() -> {
+            autoHideDead = isOn(autoHideSel);
+            hideDead = autoHideDead;
+            onlyActiveSel.setSelection(hideDead ? 1 : 0, false);
+            prefs.edit()
+                    .putBoolean("auto_hide_dead", autoHideDead)
+                    .putBoolean("hideDead", hideDead)
+                    .apply();
+            if (autoHideDead && !all.isEmpty()) checker.start(all);
+            refreshVisible();
+        });
+        favsTopSel.setOnChangedListener(() -> {
+            favsOnTop = isOn(favsTopSel);
+            prefs.edit().putBoolean("favs_top", favsOnTop).apply();
+            refreshVisible();
+        });
+
         customIpInput.setOnEditorActionListener((v, actionId, event) -> {
-            hideKeyboard();
-            saveCustomUrlAction.run();
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+            applyCatalog.run();
             return true;
         });
         customIpInput.setOnFocusChangeListener((v, hasFocus) -> {
-            if (!hasFocus) saveCustomUrlAction.run();
+            if (!hasFocus) applyCatalog.run();
         });
 
         testBtn.setOnClickListener(v -> {
@@ -1267,11 +2391,11 @@ public class MainActivity extends Activity {
                 final String msgDetail = detail;
                 ui.post(() -> {
                     if (isFinishing()) return;
-                    testBtn.setEnabled(true);
+                    testBtn.setEnabled(isOn(customUrlSel));
                     if (success) {
                         testResultView.setTextColor(0xFF4CD964);
                         testResultView.setText(I18n.tr("opt_test_ok") + msgDetail);
-                        saveCustomUrlAction.run();
+                        applyCatalog.run();
                     } else {
                         testResultView.setTextColor(0xFFFF6B6B);
                         testResultView.setText(I18n.tr("opt_test_fail") + msgDetail);
@@ -1280,50 +2404,124 @@ public class MainActivity extends Activity {
             }).start();
         });
 
-        hideDeadCheck.setOnCheckedChangeListener((btn, isChecked) -> {
-            hideDead = isChecked;
-            prefs.edit().putBoolean("hideDead", hideDead).apply();
-            updateFilterButton();
-            refreshVisible();
+        // Acerca de: cierra Opciones detrás, para no tener que cerrar dos modales
+        aboutBtn.setOnClickListener(v -> {
+            frame.dismiss();
+            showAboutDialog();
         });
 
-        AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setView(scroll)
-                .setNeutralButton(I18n.tr("reset"), (d1, w) -> {
-                    hideDead = true;
-                    boolean urlChanged = !DEFAULT_URL.equals(playlistUrl());
-                    prefs.edit()
-                            .putInt("pref_quality", 1080)
-                            .putBoolean("hideDead", true)
-                            .putString("ui_lang", "en")
-                            .putString("cat_mode", "default")
-                            .putString("iptv_lang", DEFAULT_LANG)
-                            .remove("custom_ip")
-                            .putString("url", DEFAULT_URL)
-                            .apply();
-                    I18n.setLanguage("en");
-                    applyUiStrings();
-                    if (urlChanged) download(true, false);
-                    else reloadCachedCategoriesForLanguage();
+        resetBtn.setOnClickListener(v -> Modals.confirm(this, I18n.tr("reset_confirm_title"),
+                I18n.tr(activeTab[0] == 0 ? "reset_general_confirm" : "reset_section_confirm"), I18n.tr("reset"), () -> {
+                    int tab = activeTab[0];
+                    if (tab == 0) {
+                        // General: idioma, tamaño y catálogo (la URL personalizada vive en Avanzado)
+                        boolean custom = "custom".equals(prefs.getString("cat_mode", "default"));
+                        boolean urlChanged = false;
+                        SharedPreferences.Editor ed = prefs.edit()
+                                .putString("ui_lang", "en")
+                                .putInt("ui_scale_idx", 1)
+                                .putString("iptv_lang", DEFAULT_LANG);
+                        if (!custom) {
+                            urlChanged = !DEFAULT_URL.equals(playlistUrl());
+                            ed.putString("url", DEFAULT_URL);
+                        }
+                        ed.apply();
+                        I18n.setLanguage("en");
+                        setupViews(search != null ? search.getText().toString().trim() : "");
+                        updatePipPlayback();
+                        if (urlChanged) download(true, false);
+                        else reloadCachedCategoriesForLanguage();
+                    } else if (tab == 1) {
+                        // Reproducción: PiP automático ON, calidad automática, CC OFF
+                        prefs.edit()
+                                .putBoolean("auto_pip", true)
+                                .putInt("pref_quality", 0)
+                                .putBoolean("cc_default_on", false)
+                                .apply();
+                    } else {
+                        // Avanzado: toggles activados y catálogo en lugar de URL personalizada
+                        hideDead = true;
+                        autoHideDead = true;
+                        favsOnTop = true;
+                        String target = languageUrl(prefs.getString("iptv_lang", DEFAULT_LANG));
+                        boolean urlChanged = !target.equals(playlistUrl());
+                        prefs.edit()
+                                .putBoolean("hideDead", true)
+                                .putBoolean("auto_hide_dead", true)
+                                .putBoolean("favs_top", true)
+                                .putString("cat_mode", "default")
+                                .remove("custom_ip")
+                                .putString("url", target)
+                                .apply();
+                        if (!all.isEmpty()) checker.start(all);
+                        refreshVisible();
+                        if (urlChanged) download(true, false);
+                    }
                     toast(I18n.tr("toast_reset"));
-                })
-                .create();
-        dlg.setOnDismissListener(d1 -> saveCustomUrlAction.run());
-        dlg.show();
+                    reopen.onPick(FOCUS_NONE);
+                }));
+
+        closeBtn.setOnClickListener(v -> frame.dismiss());
+
+        updateCustomUrlState.run();
+        switchTab.run();
+
+        AlertDialog dlg = frame.show();
+        // Al cerrar se guarda lo que se haya escrito en la URL (salvo si el modal se está reabriendo)
+        dlg.setOnDismissListener(di -> {
+            if (!reopening[0]) applyCatalog.run();
+        });
+
+        // Ayudas (después de show, para no perder los listeners de hover)
+        attachHint(profileSelector, hp, I18n.tr("profile_label"), I18n.tr("hint_profile"));
+        attachHint(renameProfileBtn, hp, I18n.tr("profile_rename"), I18n.tr("hint_profile"));
+        attachHint(delProfileBtn, hp, I18n.tr("profile_delete"), I18n.tr("hint_profile"));
+        attachHint(uiLangSelector, hp, I18n.tr("opt_ui_lang"), I18n.tr("hint_ui_lang"));
+        attachHint(uiSizeSelector, hp, I18n.tr("ui_size_label"), I18n.tr("hint_ui_size"));
+        attachHint(langSelector, hp, I18n.tr("opt_iptv_lang"), I18n.tr("hint_iptv_catalog"), catalogWarn);
+        attachHint(autoPipSel, hp, I18n.tr("auto_pip_label"), I18n.tr("hint_auto_pip"));
+        attachHint(qSelector, hp, I18n.tr("opt_quality"), I18n.tr("hint_quality"));
+        attachHint(ccSel, hp, I18n.tr("cc_default_label"), I18n.tr("hint_cc"));
+        attachHint(onlyActiveSel, hp, I18n.tr("opt_show_only_active"), I18n.tr("hint_only_active"));
+        attachHint(autoHideSel, hp, I18n.tr("opt_hide_dead"), I18n.tr("hint_auto_hide_dead"));
+        attachHint(favsTopSel, hp, I18n.tr("opt_favs_top"), I18n.tr("hint_favs_top"));
+        attachHint(customUrlSel, hp, I18n.tr("opt_custom_url_label"), I18n.tr("hint_custom_url"));
+        attachHint(customIpInput, hp, I18n.tr("opt_custom_ip"), I18n.tr("hint_custom_url"));
+        attachHint(testBtn, hp, I18n.tr("opt_test_btn"), I18n.tr("hint_custom_url"));
+        attachHint(aboutBtn, hp, I18n.tr("about"), I18n.tr("hint_about"));
+        final View.OnFocusChangeListener prevResetFocus = resetBtn.getOnFocusChangeListener();
+        resetBtn.setOnFocusChangeListener((view, hasFocus) -> {
+            if (prevResetFocus != null) prevResetFocus.onFocusChange(view, hasFocus);
+            if (hasFocus) {
+                hp.show(I18n.tr("reset"),
+                        I18n.tr(activeTab[0] == 0 ? "hint_reset_general" : "hint_reset_section"), null);
+            }
+        });
+        resetBtn.setOnHoverListener((view, ev) -> {
+            if (ev.getAction() != MotionEvent.ACTION_HOVER_EXIT) {
+                hp.show(I18n.tr("reset"),
+                        I18n.tr(activeTab[0] == 0 ? "hint_reset_general" : "hint_reset_section"), null);
+            }
+            return false;
+        });
+        attachHint(closeBtn, hp, I18n.tr("close"), I18n.tr("hint_close"));
+
+        final View focusTarget;
+        if (focusKey == FOCUS_UI_LANG) focusTarget = uiLangSelector;
+        else if (focusKey == FOCUS_UI_SIZE) focusTarget = uiSizeSelector;
+        else if (focusKey == FOCUS_PROFILE) focusTarget = profileSelector;
+        else focusTarget = tabs[activeTab[0]];
+        focusTarget.requestFocus();
+        focusTarget.post(focusTarget::requestFocus);
     }
 
     // ---------------------------------------------------------------- About
 
     private void showAboutDialog() {
         float d = getResources().getDisplayMetrics().density;
-        int pad = (int) (22 * d);
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
+        final Modals.Frame frame = Modals.frame(this, null);
+        LinearLayout box = frame.body;
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setBackgroundColor(0xFF161B24);
-        box.setPadding(pad, pad, pad, pad);
-        scroll.addView(box);
 
         ImageView hero = new ImageView(this);
         hero.setImageResource(R.drawable.logo_acerca_de);
@@ -1332,11 +2530,10 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, (int) (120 * d));
         hlp.bottomMargin = (int) (12 * d);
-        hero.setLayoutParams(hlp);
-        box.addView(hero);
+        box.addView(hero, hlp);
 
         TextView title = new TextView(this);
-        title.setText("IPTV");
+        title.setText("Directo TV");
         title.setTextSize(22);
         title.setTextColor(0xFFFFFFFF);
         title.setGravity(Gravity.CENTER);
@@ -1358,8 +2555,8 @@ public class MainActivity extends Activity {
         body.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (6 * d));
         body.setText(REPO_ORIGEN);
         body.setClickable(true);
-        body.setFocusable(true);
-        body.setBackgroundResource(R.drawable.group_bg);
+        body.setFocusable(false);
+        body.setFocusableInTouchMode(false);
         body.setOnClickListener(v -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(REPO_ORIGEN)));
@@ -1371,19 +2568,32 @@ public class MainActivity extends Activity {
         qr.setImageResource(R.drawable.qr_repo);
         qr.setAdjustViewBounds(true);
         qr.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int qrSize = (int) (125 * d); // 20% smaller than 156dp
+        int qrSize = (int) (125 * d);
         LinearLayout.LayoutParams qrlp = new LinearLayout.LayoutParams(qrSize, qrSize);
         qrlp.topMargin = (int) (12 * d);
         qrlp.bottomMargin = (int) (4 * d);
-        qr.setLayoutParams(qrlp);
-        box.addView(qr);
+        box.addView(qr, qrlp);
 
-        Fonts.apply(this, box);
+        // Barra inferior: REESTABLECER TODO (izquierda, confirma) ··· Cerrar (derecha)
+        final Button resetAllBtn = frame.addStart(I18n.tr("reset_all_btn"));
+        final Button closeAboutBtn = frame.addEnd(I18n.tr("close"));
 
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setView(scroll)
-                .setPositiveButton(I18n.tr("close"), null)
-                .show();
+        resetAllBtn.setOnClickListener(v -> Modals.confirm(this, I18n.tr("reset_all_title"),
+                I18n.tr("reset_all_warn"), I18n.tr("reset_all_btn"), () -> {
+                    Profiles.resetAllProfilesAndPreferences(this);
+                    loadProfilePreferences();
+                    setupViews(search != null ? search.getText().toString().trim() : "");
+                    updatePipPlayback();
+                    frame.dismiss();
+                    download(true, false);
+                    toast(I18n.tr("toast_reset_all"));
+                }));
+        closeAboutBtn.setOnClickListener(v -> frame.dismiss());
+
+        frame.widthPx = Modals.widthFor(this, 460);
+        frame.show();
+        closeAboutBtn.requestFocus();
+        closeAboutBtn.post(closeAboutBtn::requestFocus);
     }
 
     private void hideKeyboard() {
@@ -1391,11 +2601,11 @@ public class MainActivity extends Activity {
         if (imm != null && search != null) imm.hideSoftInputFromWindow(search.getWindowToken(), 0);
     }
 
-    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+    private void toast(String s) { CustomToast.show(this, s, false); }
 
     // ---------------------------------------------------------------- adapters
 
-    /** In the TV sidebar, groupsView shows categories from index 2 onwards (since All and ★ are at the top). */
+    /** In the TV sidebar, groupsView shows categories from index 2 onwards (0=All, 1=Favorites). */
     private final class GroupAdapter extends BaseAdapter {
         @Override public int getCount() { return Math.max(0, groups.size() - 2); }
         @Override public Group getItem(int i) { return groups.get(i + 2); }
@@ -1407,13 +2617,22 @@ public class MainActivity extends Activity {
                 Fonts.apply(MainActivity.this, v);
             }
             Group g = getItem(i);
+            ImageView gstar = v.findViewById(R.id.gstar);
             TextView gname = v.findViewById(R.id.gname);
             TextView gcount = v.findViewById(R.id.gcount);
+            if (gstar != null) {
+                gstar.setVisibility(g.isFavSection ? View.VISIBLE : View.GONE);
+            }
             gname.setText(g.name);
             gcount.setText(String.valueOf(visibleCount(g.items)));
-            boolean selected = groupsView != null && groupsView.hasFocus() && groupsView.getSelectedItemPosition() == i;
-            Fonts.setBoldState(gname, Fonts.get(MainActivity.this), Fonts.getBold(MainActivity.this), selected);
-            Fonts.setBoldState(gcount, Fonts.get(MainActivity.this), Fonts.getBold(MainActivity.this), selected);
+
+            boolean isCursorHere = groupsView != null && groupsView.hasFocus() && groupsView.getSelectedItemPosition() == i;
+            boolean isActiveGroup = (currentGroup == i + 2);
+            // Cuando el selector (cursor) está sobre el mismo ítem que está seleccionado, gana el color claro del selector
+            v.setSelected(isCursorHere);
+            v.setActivated(isActiveGroup && !isCursorHere);
+            Fonts.setBoldState(gname, Fonts.get(MainActivity.this), Fonts.getBold(MainActivity.this), isCursorHere || isActiveGroup);
+            Fonts.setBoldState(gcount, Fonts.get(MainActivity.this), Fonts.getBold(MainActivity.this), isCursorHere || isActiveGroup);
             return v;
         }
     }
@@ -1459,7 +2678,7 @@ public class MainActivity extends Activity {
             h.initials.setBackgroundColor(tileColor);
             h.fav.setVisibility(favs.contains(c.url) ? View.VISIBLE : View.GONE);
             if (c.quality != null && !c.quality.isEmpty()) {
-                h.quality.setText(c.quality);
+                h.quality.setText(Hls.normalizeChannelQualityLabel(c.quality));
                 h.quality.setVisibility(View.VISIBLE);
             } else {
                 h.quality.setVisibility(View.GONE);

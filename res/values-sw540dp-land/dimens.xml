@@ -11,6 +11,7 @@
     <dimen name="tile_spacing">8dp</dimen>
     <dimen name="osd_pad_h">48dp</dimen>
     <dimen name="osd_pad_v">24dp</dimen>
+    <dimen name="osd_top_pad_v">12dp</dimen>
     <dimen name="osd_logo_w">136dp</dimen>
     <dimen name="osd_logo_h">78dp</dimen>
     <dimen name="osd_num_size">38sp</dimen>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">IPTV</string>
+    <string name="app_name">Directo TV</string>
 
     <color name="bg">#FF11141C</color>
     <color name="surface">#FF1A1F2B</color>
@@ -22,6 +22,7 @@
     <dimen name="tile_spacing">6dp</dimen>
     <dimen name="osd_pad_h">18dp</dimen>
     <dimen name="osd_pad_v">14dp</dimen>
+    <dimen name="osd_top_pad_v">7dp</dimen>
     <dimen name="osd_logo_w">96dp</dimen>
     <dimen name="osd_logo_h">56dp</dimen>
     <dimen name="osd_num_size">26sp</dimen>

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/main_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg">
@@ -8,14 +9,12 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:focusable="true"
-        android:focusableInTouchMode="true"
         android:paddingStart="@dimen/screen_pad_h"
         android:paddingEnd="@dimen/screen_pad_h"
         android:paddingTop="@dimen/screen_pad_top"
         android:paddingBottom="@dimen/screen_pad_bot">
 
-        <!-- Fila 1: Marca + Acciones con scroll horizontal en pantallas estrechas -->
+        <!-- Fila 1: Marca + Acciones compactadas (búsqueda | filtros | actualizar | opciones) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -45,7 +44,8 @@
                     <Button
                         android:id="@+id/btn_filter"
                         style="@style/TopButton"
-                        android:drawableStart="@drawable/ic_check" />
+                        android:drawableStart="@drawable/ic_filter"
+                        android:text="Filters" />
 
                     <Button
                         android:id="@+id/btn_refresh"
@@ -58,12 +58,6 @@
                         style="@style/TopButton"
                         android:drawableStart="@drawable/ic_settings"
                         android:text="Options" />
-
-                    <Button
-                        android:id="@+id/btn_about"
-                        style="@style/TopButton"
-                        android:drawableStart="@drawable/ic_info"
-                        android:text="About" />
                 </LinearLayout>
             </HorizontalScrollView>
         </LinearLayout>
@@ -87,7 +81,7 @@
             android:inputType="text"
             android:imeOptions="actionSearch" />
 
-        <!-- Fila 3: Cinta horizontal de categorías -->
+        <!-- Fila 3: Cinta horizontal de categorías (con botón Filtrar secciones) -->
         <HorizontalScrollView
             android:id="@+id/groups_scroll"
             android:layout_width="match_parent"
@@ -151,13 +145,6 @@
                 android:padding="0dp"
                 android:scrollbars="none" />
 
-            <com.juan.iptvtv.MetroLoaderView
-                android:id="@+id/progress"
-                android:layout_width="match_parent"
-                android:layout_height="8dp"
-                android:layout_gravity="center"
-                android:visibility="gone" />
-
             <TextView
                 android:id="@+id/empty"
                 android:layout_width="wrap_content"
@@ -181,13 +168,21 @@
             android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- Ventana PiP (Picture-in-Picture) abajo a la izquierda con audio activo en menú -->
+    <!-- Animación de carga en el puro centro de toda la pantalla -->
+    <com.juan.iptvtv.MetroLoaderView
+        android:id="@+id/progress"
+        android:layout_width="match_parent"
+        android:layout_height="8dp"
+        android:layout_gravity="center"
+        android:visibility="gone" />
+
+    <!-- Ventana PiP (Picture-in-Picture) abajo a la derecha con audio activo en menú -->
     <FrameLayout
         android:id="@+id/pip_box"
         android:layout_width="@dimen/pip_w"
         android:layout_height="@dimen/pip_h"
-        android:layout_gravity="bottom|start"
-        android:layout_marginStart="@dimen/screen_pad_h"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="@dimen/screen_pad_h"
         android:layout_marginBottom="32dp"
         android:background="@drawable/pip_bg"
         android:padding="3dp"
@@ -195,11 +190,20 @@
         android:clickable="true"
         android:visibility="gone">
 
-        <VideoView
-            android:id="@+id/pip_video"
+        <FrameLayout
+            android:id="@+id/pip_video_container"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:layout_gravity="center"
+            android:focusable="false" />
+
+        <View
+            android:id="@+id/pip_brightness_overlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#FF000000"
+            android:alpha="0"
+            android:clickable="false"
             android:focusable="false" />
 
         <TextView

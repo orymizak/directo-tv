@@ -33,7 +33,7 @@ final class I18n {
         "toast_updated", "toast_fallback_lang", "toast_offline_cache", "download_err",
         "fav_added", "fav_removed", "channels_word", "hidden_word",
         "empty_favs", "empty_dead", "empty_group", "search_label", "results_word", "no_results",
-        "opt_title", "opt_quality", "opt_q_auto", "opt_q_2160", "opt_q_1080", "opt_q_720", "opt_q_480", "opt_q_360",
+        "opt_title", "opt_quality", "opt_q_auto", "opt_q_2160", "opt_q_1440", "opt_q_1080", "opt_q_720", "opt_q_480", "opt_q_360",
         "opt_iptv_lang", "opt_custom_ip", "opt_custom_ip_hint", "opt_ui_lang",
         "opt_favs_top", "opt_hide_dead", "save", "reset", "cancel", "close",
         "toast_saved", "toast_reset", "toast_empty_ip",
@@ -49,27 +49,35 @@ final class I18n {
         "p_opt_fav_remove", "p_opt_fav_add",
         "partial_audio_modal", "partial_video_modal", "player_btn", "ok_btn",
         "pip_btn", "pip_hint_home", "pip_hint_video",
-        "opt_cat_default", "opt_cat_custom", "opt_test_btn", "opt_testing", "opt_test_ok", "opt_test_fail"
+        "opt_cat_default", "opt_cat_custom", "opt_test_btn", "opt_testing", "opt_test_ok", "opt_test_fail",
+        "sec_fav_added", "sec_fav_removed", "cc_btn", "cc_title", "cc_off", "cc_track",
+        "filters", "filter_sections", "filter_sections_title", "filter_sections_sub",
+        "select_all", "deselect_all", "profile_label", "profile_default_name",
+        "profile_rename", "profile_rename_title", "profile_switched", "profile_renamed",
+        "reset_confirm_title", "reset_confirm_msg", "back_exit_toast", "cc_auto_hint"
     };
 
     private static final Map<String, Map<String, String>> DICT = new HashMap<>();
+    private static final Map<String, Map<String, String>> EXTRA_DICT = new HashMap<>();
     private static final Map<String, Map<String, String>> CAT_DICT = new HashMap<>();
+    /** Textos revisados (v1.6): tienen prioridad sobre DICT/EXTRA_DICT. */
+    private static final Map<String, Map<String, String>> OVERRIDE_DICT = new HashMap<>();
 
     static {
         addLang("en", new String[] {
             "Active only", "All", "Refresh", "Options", "About", "search channel…",
-            "Tap a channel to play   ·   Long press for favorite",
-            "OK / Tap: watch channel   ·   Hold OK or MENU: favorite   ·   ◀ ▶: categories / channels",
+            "Tap a channel to play   ·   Long press channel or section for favorite",
+            "OK / Tap: watch channel   ·   Hold OK or MENU on channel/section: favorite   ·   ◀ ▶: categories / channels",
             "downloading channel list…", "loading channels…", "checking channels… ", " offline",
             " active  ·  ", " offline hidden", "Showing working channels only", "Showing all channels",
             "Playlist updated: ", "Source unavailable. Using default playlist.", "Source unavailable. Keeping cached playlist.",
             "Could not download playlist.\n",
             "Added to favorites: ", "Removed from favorites: ", " channels", " hidden",
             "No favorites yet.\nLong press on a channel to add it.",
-            "No channels in this category are working right now.\nPress «Active only» to show all.",
+            "No channels in this category are working right now.\nOpen «Filters» to show all.",
             "No channels in this category.", "search «", " results", "No results for «",
             "Options & Settings", "Adaptive video quality",
-            "Automatic", "2160p", "1080p", "720p", "480p", "360p",
+            "Automatic", "4K (2160p)", "2K (1440p)", "1080p (FHD)", "720p (HD)", "480p (SD)", "360p",
             "IPTV channel catalog",
             "Custom IP or URL",
             "E.g. 192.168.1.100:8080/playlist.m3u or https://...",
@@ -96,24 +104,30 @@ final class I18n {
             "This channel is only streaming audio at the moment, press PLAYER to try an alternative method, OK to close this modal",
             "This channel is only streaming video at the moment, press PLAYER to try an alternative method, OK to close this modal",
             "PLAYER", "OK",
-            "PiP", "OK to go fullscreen\nOK hold to close", "OK to swap / fullscreen\nOK hold to close",
-            "Default", "Custom URL", "Test", "Testing…", "Connection OK", "No response"
+            "PiP", "OK to go fullscreen\nHold OK to close", "OK to swap\nHold OK to close",
+            "Default", "Custom URL", "Test", "Testing…", "Connection OK", "No response",
+            "Section pinned to favorites: ", "Section removed from favorites: ", "CC", "Subtitles / CC", "Off", "Track ",
+            "Filters", "Filter sections", "Filter & reorder sections", "Check visible sections and use ▲ ▼ to reorder",
+            "Select all", "Deselect all", "Profile", "Profile ",
+            "Rename", "Rename profile", "Active profile: ", "Profile renamed: ",
+            "Reset settings", "Reset all settings for this profile to default values?",
+            "Press Back again to exit", "Embedded captions (CEA-608/HLS)"
         });
 
         addLang("es", new String[] {
-            "Solo activos", "Todos", "Actualizar", "Opciones", "Acerca de", "buscar canal…",
-            "Toca un canal para reproducir   ·   Mantén pulsado para favorito",
-            "OK / Toque: ver canal   ·   Mantener OK o MENÚ: favorito   ·   ◀ ▶: categorías / canales",
+            "Sólo activos", "Todos", "Actualizar", "Opciones", "Acerca de", "buscar canal…",
+            "Toca un canal para reproducir   ·   Mantén pulsado canal o sección para favorito",
+            "OK / Toque: ver canal   ·   Mantener OK o MENÚ en canal/sección: favorito   ·   ◀ ▶: categorías / canales",
             "descargando lista de canales…", "cargando canales…", "comprobando canales… ", " sin señal",
-            " activos  ·  ", " sin señal ocultos", "Mostrando solo canales que funcionan", "Mostrando todos los canales",
+            " activos  ·  ", " sin señal ocultos", "Mostrando sólo canales que funcionan", "Mostrando todos los canales",
             "Lista actualizada: ", "Fuente no disponible. Usando lista por defecto.", "Fuente no disponible. Manteniendo lista en caché.",
             "No se pudo descargar la lista.\n",
             "Añadido a favoritos: ", "Quitado de favoritos: ", " canales", " ocultos",
             "Aún no tienes favoritos.\nMantén pulsado sobre un canal para añadirlo.",
-            "Ningún canal de esta categoría funciona ahora mismo.\nPulsa «Solo activos» para verlos todos.",
+            "Ningún canal de esta categoría funciona ahora mismo.\nAbre «Filtros» para verlos todos.",
             "No hay canales en esta categoría.", "búsqueda «", " resultados", "Sin resultados para «",
             "Opciones y configuración", "Calidad de video adaptativa",
-            "Automático", "2160p", "1080p", "720p", "480p", "360p",
+            "Automático", "4K (2160p)", "2K (1440p)", "1080p (FHD)", "720p (HD)", "480p (SD)", "360p",
             "Catálogo de canales IPTV",
             "IP o URL personalizada",
             "Ej: 192.168.1.100:8080/playlist.m3u o https://...",
@@ -140,24 +154,30 @@ final class I18n {
             "Este canal sólo está emitiendo audio por el momento, pulsa REPRODUCTOR para probar método alternativo, OK para cerrar este modal",
             "Este canal sólo está emitiendo video por el momento, pulsa REPRODUCTOR para probar método alternativo, OK para cerrar este modal",
             "REPRODUCTOR", "OK",
-            "PiP", "OK para ir a pantalla completa\nOK hold para cerrar", "OK para ir a pantalla completa / swap\nOK hold para cerrar",
-            "Predeterminado", "URL personalizada", "Test", "Probando…", "Conexión OK", "Sin respuesta"
+            "PiP", "OK para pantalla completa\nOK sostenido para cerrar", "OK para intercambiar\nOK sostenido para cerrar",
+            "Predeterminado", "URL personalizada", "Prueba", "Probando…", "Conexión OK", "Sin respuesta",
+            "Sección fijada en favoritos: ", "Sección quitada de favoritos: ", "CC", "Subtítulos / CC", "Desactivado", "Pista ",
+            "Filtros", "Filtrar secciones", "Filtrar y reordenar secciones", "Marca las secciones visibles y usa ▲ ▼ para reordenar",
+            "Todas", "Ninguna", "Perfil", "Perfil ",
+            "Renombrar", "Renombrar perfil", "Perfil activo: ", "Perfil renombrado: ",
+            "Restablecer configuración", "¿Deseas restablecer las opciones de este perfil a sus valores predeterminados?",
+            "Presiona Atrás otra vez para salir", "Subtítulos integrados (CEA-608/HLS)"
         });
 
         addLang("pt", new String[] {
             "Só ativos", "Todos", "Atualizar", "Opções", "Sobre", "buscar canal…",
-            "Toque num canal para reproduzir   ·   Segure para favorito",
-            "OK / Toque: ver canal   ·   Segurar OK ou MENU: favorito   ·   ◀ ▶: categorias / canais",
+            "Toque num canal para reproduzir   ·   Segure canal ou seção para favorito",
+            "OK / Toque: ver canal   ·   Segurar OK ou MENU em canal/seção: favorito   ·   ◀ ▶: categorias / canais",
             "baixando lista de canais…", "carregando canais…", "verificando canais… ", " sem sinal",
             " ativos  ·  ", " sem sinal ocultos", "Mostrando apenas canais ativos", "Mostrando todos os canais",
             "Lista atualizada: ", "Fonte indisponível. Usando lista padrão.", "Fonte indisponível. Mantendo lista em cache.",
             "Não foi possível baixar a lista.\n",
             "Adicionado aos favoritos: ", "Removido dos favoritos: ", " canais", " ocultos",
             "Ainda não tem favoritos.\nSegure sobre um canal para adicioná-lo.",
-            "Nenhum canal desta categoria funciona agora.\nPressione «Só ativos» para ver todos.",
+            "Nenhum canal desta categoria funciona agora.\nAbra «Filtros» para ver todos.",
             "Não há canais nesta categoria.", "busca «", " resultados", "Sem resultados para «",
             "Opções e configuração", "Qualidade de vídeo adaptativa",
-            "Automático", "2160p", "1080p", "720p", "480p", "360p",
+            "Automático", "4K (2160p)", "2K (1440p)", "1080p (FHD)", "720p (HD)", "480p (SD)", "360p",
             "Catálogo de canais IPTV",
             "IP ou URL personalizada",
             "Ex: 192.168.1.100:8080/playlist.m3u ou https://...",
@@ -184,14 +204,20 @@ final class I18n {
             "Este canal está transmitindo apenas áudio no momento, pressione REPRODUTOR para testar método alternativo, OK para fechar este modal",
             "Este canal está transmitindo apenas vídeo no momento, pressione REPRODUTOR para testar método alternativo, OK para fechar este modal",
             "REPRODUTOR", "OK",
-            "PiP", "OK para tela cheia\nOK hold para fechar", "OK para tela cheia / swap\nOK hold para fechar",
-            "Padrão", "URL personalizada", "Test", "Testando…", "Conexão OK", "Sem resposta"
+            "PiP", "OK para tela cheia\nOK segurado para fechar", "OK para trocar\nOK segurado para fechar",
+            "Padrão", "URL personalizada", "Teste", "Testando…", "Conexão OK", "Sem resposta",
+            "Seção fixada nos favoritos: ", "Seção removida dos favoritos: ", "CC", "Legendas / CC", "Desativado", "Faixa ",
+            "Filtros", "Filtrar seções", "Filtrar e reordenar seções", "Marque as seções visíveis e use ▲ ▼ para reordenar",
+            "Todas", "Nenhuma", "Perfil", "Perfil ",
+            "Renomear", "Renomear perfil", "Perfil ativo: ", "Perfil renomeado: ",
+            "Restaurar configuração", "Deseja restaurar as opções deste perfil para os valores padrão?",
+            "Pressione Voltar novamente para sair", "Legendas integradas (CEA-608/HLS)"
         });
 
         addLang("fr", new String[] {
             "Actifs seuls", "Tous", "Actualiser", "Options", "À propos", "rechercher une chaîne…",
-            "Touchez une chaîne pour lire   ·   Appui long pour favori",
-            "OK / Toucher : voir chaîne   ·   Maintenir OK ou MENU : favori   ·   ◀ ▶ : catégories / chaînes",
+            "Touchez une chaîne pour lire   ·   Appui long sur chaîne ou section pour favori",
+            "OK / Toucher : voir chaîne   ·   Maintenir OK ou MENU sur chaîne/section : favori   ·   ◀ ▶ : catégories / chaînes",
             "téléchargement de la liste…", "chargement des chaînes…", "vérification des chaînes… ", " hors ligne",
             " actifs  ·  ", " hors ligne masqués", "Affichage des chaînes actives uniquement", "Affichage de toutes les chaînes",
             "Liste mise à jour : ", "Source indisponible. Utilisation de la liste par défaut.", "Source indisponible. Liste en cache conservée.",
@@ -201,7 +227,7 @@ final class I18n {
             "Aucune chaîne de cette catégorie ne fonctionne actuellement.",
             "Aucune chaîne dans cette catégorie.", "recherche «", " résultats", "Aucun résultat pour «",
             "Options et configuration", "Qualité vidéo adaptative",
-            "Automatique", "2160p", "1080p", "720p", "480p", "360p",
+            "Automatique", "4K (2160p)", "2K (1440p)", "1080p (FHD)", "720p (HD)", "480p (SD)", "360p",
             "Catalogue de chaînes IPTV",
             "IP ou URL personnalisée",
             "Ex : 192.168.1.100:8080/playlist.m3u ou https://...",
@@ -228,14 +254,20 @@ final class I18n {
             "Cette chaîne ne diffuse que de l'audio pour le moment, appuyez sur LECTEUR pour essayer une méthode alternative, OK pour fermer",
             "Cette chaîne ne diffuse que de la vidéo pour le moment, appuyez sur LECTEUR pour essayer une méthode alternative, OK pour fermer",
             "LECTEUR", "OK",
-            "PiP", "OK pour plein écran\nOK hold pour fermer", "OK pour plein écran / swap\nOK hold pour fermer",
-            "Par défaut", "URL personnalisée", "Test", "Test en cours…", "Connexion OK", "Aucune réponse"
+            "PiP", "OK pour plein écran\nOK maintenu pour fermer", "OK pour échanger\nOK maintenu pour fermer",
+            "Par défaut", "URL personnalisée", "Test", "Test en cours…", "Connexion OK", "Aucune réponse",
+            "Section épinglée aux favoris : ", "Section retirée des favoris : ", "CC", "Sous-titres / CC", "Désactivé", "Piste ",
+            "Filtres", "Filtrer les sections", "Filtrer et réorganiser les sections", "Cochez les sections visibles et utilisez ▲ ▼ pour réorganiser",
+            "Toutes", "Aucune", "Profil", "Profil ",
+            "Renommer", "Renommer le profil", "Profil actif : ", "Profil renommé : ",
+            "Réinitialiser", "Réinitialiser les options de ce profil aux valeurs par défaut ?",
+            "Appuyez à nouveau sur Retour pour quitter", "Sous-titres intégrés (CEA-608/HLS)"
         });
 
         addLang("it", new String[] {
             "Solo attivi", "Tutti", "Aggiorna", "Opzioni", "Info", "cerca canale…",
-            "Tocca un canale per riprodurre   ·   Tieni premuto per preferito",
-            "OK / Tocca: guarda canale   ·   Tieni OK o MENU: preferito   ·   ◀ ▶: categorie / canali",
+            "Tocca un canale per riprodurre   ·   Tieni premuto canale o sezione per preferito",
+            "OK / Tocca: guarda canale   ·   Tieni OK o MENU su canale/sezione: preferito   ·   ◀ ▶: categorie / canali",
             "scaricamento lista canali…", "caricamento canali…", "verifica canali… ", " senza segnale",
             " attivi  ·  ", " senza segnale nascosti", "Mostrando solo i canali funzionanti", "Mostrando tutti i canali",
             "Lista aggiornata: ", "Fonte non disponibile. Uso lista predefinita.", "Fonte non disponibile. Uso lista in cache.",
@@ -245,7 +277,7 @@ final class I18n {
             "Nessun canale di questa categoria funziona al momento.",
             "Nessun canale in questa categoria.", "ricerca «", " risultati", "Nessun risultato per «",
             "Opzioni e configurazione", "Qualità video adattiva",
-            "Automatico", "2160p", "1080p", "720p", "480p", "360p",
+            "Automatico", "4K (2160p)", "2K (1440p)", "1080p (FHD)", "720p (HD)", "480p (SD)", "360p",
             "Catalogo canali IPTV",
             "IP o URL personalizzato",
             "Es: 192.168.1.100:8080/playlist.m3u o https://...",
@@ -272,14 +304,20 @@ final class I18n {
             "Questo canale trasmette solo audio al momento, premi LETTORE per provare un metodo alternativo, OK per chiudere",
             "Questo canale trasmette solo video al momento, premi LETTORE per provare un metodo alternativo, OK per chiudere",
             "LETTORE", "OK",
-            "PiP", "OK per schermo intero\nOK hold per chiudere", "OK per schermo intero / swap\nOK hold per chiudere",
-            "Predefinito", "URL personalizzato", "Test", "Verifica…", "Connessione OK", "Nessuna risposta"
+            "PiP", "OK per schermo intero\nOK tenuto per chiudere", "OK per scambiare\nOK tenuto per chiudere",
+            "Predefinito", "URL personalizzato", "Test", "Verifica…", "Connessione OK", "Nessuna risposta",
+            "Sezione aggiunta ai preferiti: ", "Sezione rimossa dai preferiti: ", "CC", "Sottotitoli / CC", "Disattivato", "Traccia ",
+            "Filtri", "Filtra sezioni", "Filtra e riordina sezioni", "Seleziona le sezioni visibili e usa ▲ ▼ per riordinare",
+            "Tutte", "Nessuna", "Profilo", "Profilo ",
+            "Rinomina", "Rinomina profilo", "Profilo attivo: ", "Profilo rinominato: ",
+            "Ripristina", "Ripristinare le impostazioni di questo profilo ai valori predefiniti?",
+            "Premi di nuovo Indietro per uscire", "Sottotitoli integrati (CEA-608/HLS)"
         });
 
         addLang("de", new String[] {
             "Nur aktive", "Alle", "Aktualisieren", "Optionen", "Über", "Kanal suchen…",
-            "Tippen zum Abspielen   ·   Gedrückt halten für Favorit",
-            "OK / Tippen: Kanal ansehen   ·   OK halten / MENÜ: Favorit   ·   ◀ ▶: Kategorien / Kanäle",
+            "Tippen zum Abspielen   ·   Kanal oder Bereich gedrückt halten für Favorit",
+            "OK / Tippen: Kanal ansehen   ·   OK halten / MENÜ auf Kanal/Bereich: Favorit   ·   ◀ ▶: Kategorien / Kanäle",
             "Kanalliste wird heruntergeladen…", "Kanäle werden geladen…", "Kanäle werden geprüft… ", " kein Signal",
             " aktiv  ·  ", " ohne Signal ausgeblendet", "Nur funktionierende Kanäle", "Alle Kanäle anzeigen",
             "Liste aktualisiert: ", "Quelle nicht verfügbar. Standardliste wird verwendet.", "Quelle nicht verfügbar. Cache wird verwendet.",
@@ -289,7 +327,7 @@ final class I18n {
             "Kein Kanal in dieser Kategorie funktioniert derzeit.",
             "Keine Kanäle in dieser Kategorie.", "Suche «", " Ergebnisse", "Keine Ergebnisse für «",
             "Optionen & Einstellungen", "Adaptive Videoqualität",
-            "Automatisch", "2160p", "1080p", "720p", "480p", "360p",
+            "Automatisch", "4K (2160p)", "2K (1440p)", "1080p (FHD)", "720p (HD)", "480p (SD)", "360p",
             "IPTV-Kanalkatalog",
             "Benutzerdefinierte IP oder URL",
             "z.B. 192.168.1.100:8080/playlist.m3u oder https://...",
@@ -316,14 +354,20 @@ final class I18n {
             "Dieser Kanal sendet derzeit nur Audio, drücke PLAYER für eine alternative Methode, OK zum Schließen",
             "Dieser Kanal sendet derzeit nur Video, drücke PLAYER für eine alternative Methode, OK zum Schließen",
             "PLAYER", "OK",
-            "PiP", "OK für Vollbild\nOK hold zum Schließen", "OK für Vollbild / Swap\nOK hold zum Schließen",
-            "Standard", "Benutzerdefinierte URL", "Test", "Prüfe…", "Verbindung OK", "Keine Antwort"
+            "PiP", "OK für Vollbild\nOK halten zum Schließen", "OK zum Tauschen\nOK halten zum Schließen",
+            "Standard", "Benutzerdefinierte URL", "Test", "Prüfe…", "Verbindung OK", "Keine Antwort",
+            "Kategorie als Favorit angeheftet: ", "Kategorie aus Favoriten entfernt: ", "CC", "Untertitel / CC", "Deaktiviert", "Spur ",
+            "Filter", "Bereiche filtern", "Bereiche filtern & sortieren", "Sichtbare Bereiche wählen und mit ▲ ▼ sortieren",
+            "Alle", "Keine", "Profil", "Profil ",
+            "Umbenennen", "Profil umbenennen", "Aktives Profil: ", "Profil umbenannt: ",
+            "Zurücksetzen", "Alle Einstellungen dieses Profils auf Standard zurücksetzen?",
+            "Erneut Zurück drücken zum Beenden", "Integrierte Untertitel (CEA-608/HLS)"
         });
 
         addLang("ca", new String[] {
             "Només actius", "Tots", "Actualitzar", "Opcions", "Quant a", "cercar canal…",
-            "Toca un canal per reproduir   ·   Mantén premut per a favorit",
-            "OK / Toc: veure canal   ·   Mantenir OK o MENÚ: favorit   ·   ◀ ▶: categories / canals",
+            "Toca un canal per reproduir   ·   Mantén premut canal o secció per a favorit",
+            "OK / Toc: veure canal   ·   Mantenir OK o MENÚ en canal/secció: favorit   ·   ◀ ▶: categories / canals",
             "baixant llista de canals…", "carregant canals…", "comprovant canals… ", " sense senyal",
             " actius  ·  ", " sense senyal ocults", "Mostrant només canals que funcionen", "Mostrant tots els canals",
             "Llista actualitzada: ", "Font no disponible. Usant llista per defecte.", "Font no disponible. Mantenint llista en memòria.",
@@ -333,7 +377,7 @@ final class I18n {
             "Cap canal d'aquesta categoria funciona ara mateix.",
             "No hi ha canals en aquesta categoria.", "cerca «", " resultats", "Sense resultats per a «",
             "Opcions i configuració", "Qualitat de vídeo adaptativa",
-            "Automàtic", "2160p", "1080p", "720p", "480p", "360p",
+            "Automàtic", "4K (2160p)", "2K (1440p)", "1080p (FHD)", "720p (HD)", "480p (SD)", "360p",
             "Catàleg de canals IPTV",
             "IP o URL personalitzada",
             "Ex: 192.168.1.100:8080/playlist.m3u o https://...",
@@ -360,8 +404,14 @@ final class I18n {
             "Aquest canal només està emetent àudio de moment, prem REPRODUCTOR per provar un mètode alternatiu, OK per tancar aquest modal",
             "Aquest canal només està emetent vídeo de moment, prem REPRODUCTOR per provar un mètode alternatiu, OK per tancar aquest modal",
             "REPRODUCTOR", "OK",
-            "PiP", "OK per a pantalla completa\nOK hold per tancar", "OK per a pantalla completa / swap\nOK hold per tancar",
-            "Predeterminat", "URL personalitzada", "Test", "Provant…", "Connexió OK", "Sense resposta"
+            "PiP", "OK per a pantalla completa\nOK mantingut per tancar", "OK per intercanviar\nOK mantingut per tancar",
+            "Predeterminat", "URL personalitzada", "Prova", "Provant…", "Connexió OK", "Sense resposta",
+            "Secció fixada a favorits: ", "Secció treta de favorits: ", "CC", "Subtítols / CC", "Desactivat", "Pista ",
+            "Filtres", "Filtrar seccions", "Filtrar i reordenar seccions", "Marca les seccions visibles i usa ▲ ▼ per reordenar",
+            "Totes", "Cap", "Perfil", "Perfil ",
+            "Reanomenar", "Reanomenar perfil", "Perfil actiu: ", "Perfil reanomenat: ",
+            "Restablir configuració", "Vols restablir les opcions d'aquest perfil als valors predeterminats?",
+            "Prem Enrere una altra vegada per sortir", "Subtítols integrats (CEA-608/HLS)"
         });
 
         String[] catKeys = {
@@ -420,6 +470,411 @@ final class I18n {
             "Pública", "Relax", "Religió", "Ciència", "Sèries", "Compres", "Esports",
             "Viatges", "El temps", "Altres", "Adults"
         });
+
+        String[] extraKeys = {
+            "favs_group", "tab_general", "tab_playback", "tab_advanced",
+            "profile_add", "profile_delete", "profile_deleted", "profile_delete_confirm",
+            "ui_size_label", "ui_size_small", "ui_size_normal", "ui_size_large", "ui_size_xlarge",
+            "auto_pip_label", "cc_default_label", "enabled", "disabled",
+            "opt_show_only_active",
+            "hint_profile", "hint_ui_lang", "hint_ui_size", "hint_iptv_catalog",
+            "hint_auto_pip", "hint_quality", "hint_cc",
+            "hint_only_active", "hint_auto_hide_dead", "hint_favs_top",
+            "hint_about", "hint_reset_section", "hint_close",
+            "reset_section_confirm", "reset_filters_confirm",
+            "reset_all_btn", "reset_all_title", "reset_all_warn", "toast_reset_all",
+            "side_close_hint_text", "audio_lang_btn", "audio_lang_title", "cc_unavailable"
+        };
+        addExtra("en", extraKeys, new String[] {
+            "Favorites", "General", "Playback", "Advanced",
+            "+", "Delete", "Profile deleted", "Delete the current profile and all its preferences?",
+            "Interface size", "Small", "Normal", "Large", "Extra large",
+            "Automatic PiP on exit", "Closed Captions (CC)", "Enabled", "Disabled",
+            "Show active channels only",
+            "Profiles store your favorite channels, section order, catalog, and language independently.",
+            "Changes the display language of menus, categories, and notifications across the app.",
+            "Scales the user interface dimensions and text size (0.8x, 1.0x, 1.1x, 1.25x).",
+            "Choose an IPTV language catalog or uncheck Default to enter a custom M3U playlist URL.",
+            "Automatically keeps the current channel playing in Picture-in-Picture when returning to the menu.",
+            "Selects the preferred video resolution when a channel provides multiple HLS quality streams.",
+            "Enables or disables Closed Captions (subtitles) by default when available in a channel.",
+            "Hides channels that have not responded during the signal check so only working channels appear.",
+            "Automatically verifies channel signal in the background and hides offline streams.",
+            "Places your favorite channels at the very top of every category and search result.",
+            "Displays application version, source repository link, and full factory reset option.",
+            "Restores only the settings in the currently visible section to their default values.",
+            "Saves changes and closes the settings window.",
+            "Reset the settings in this section to their default values?",
+            "Reset all section filters and custom ordering to their default values?",
+            "RESET ALL", "Reset all preferences",
+            "WARNING: This will permanently reset ALL profiles, favorites, custom URLs, and preferences of the entire application to factory defaults.",
+            "All application preferences have been reset",
+            "Press ⭤ to close", "Language", "Audio language", "No subtitles available on this channel"
+        });
+        addExtra("es", extraKeys, new String[] {
+            "Favoritos", "General", "Reproducción", "Avanzado",
+            "+", "Eliminar", "Perfil eliminado", "¿Eliminar el perfil actual y todas sus preferencias?",
+            "Tamaño de la interfaz", "Pequeño", "Normal", "Grande", "Extra grande",
+            "PiP automático al salir", "Subtítulos (CC)", "Activado", "Desactivado",
+            "Mostrar sólo canales activos",
+            "El perfil guardará tus preferencias, canales favoritos, orden de secciones, catálogo e idioma de forma independiente.",
+            "Cambia el idioma de los menús, secciones y notificaciones de toda la aplicación.",
+            "Ajusta proporcionalmente los tamaños de la interfaz (0.8x, 1.0x, 1.1x, 1.25x).",
+            "Selecciona el catálogo de canales IPTV predeterminado por idioma o desmarca Predeterminado para usar una URL M3U propia.",
+            "Al salir del reproductor hacia el menú principal, mantiene el canal activo en una ventana flotante (PiP).",
+            "Elige la resolución de video preferida cuando el canal ofrece múltiples calidades de transmisión.",
+            "Activa o desactiva los subtítulos (Closed Captions) por defecto cuando el canal disponga de ellos.",
+            "Muestra únicamente los canales que tienen señal activa, ocultando los que no responden.",
+            "Comprueba en segundo plano el estado de los canales y oculta automáticamente los que no tienen señal.",
+            "Coloca tus canales marcados como favoritos al principio de todas las categorías y búsquedas.",
+            "Muestra la información de la aplicación, enlace al repositorio y la opción de restablecimiento total.",
+            "Restablece únicamente las opciones de la sección visible actualmente a sus valores por defecto.",
+            "Cierra la ventana actual.",
+            "¿Deseas restablecer las opciones de esta sección a sus valores predeterminados?",
+            "¿Deseas restablecer el filtro y orden de todas las secciones a sus valores predeterminados?",
+            "RESTABLECER TODO", "Restablecer todas las preferencias",
+            "ADVERTENCIA: Se borrarán y restablecerán TODAS las preferencias, perfiles, favoritos y listas personalizadas de toda la aplicación.",
+            "Se han restablecido todas las preferencias de la aplicación",
+            "Presiona ⭤ para cerrar", "Idioma", "Idioma de audio", "No hay subtítulos disponibles en este canal"
+        });
+        addExtra("pt", extraKeys, new String[] {
+            "Favoritos", "Geral", "Reprodução", "Avançado",
+            "+", "Excluir", "Perfil excluído", "Excluir o perfil atual e todas as suas preferências?",
+            "Tamanho da interface", "Pequeno", "Normal", "Grande", "Extra grande",
+            "PiP automático ao sair", "Legendas (CC)", "Ativado", "Desativado",
+            "Mostrar apenas canais ativos",
+            "O perfil salvará suas preferências, canais favoritos, catálogo e idioma de forma independente.",
+            "Altera o idioma dos menus, categorias e notificações do aplicativo.",
+            "Ajusta proporcionalmente os tamanhos da interface (0.8x, 1.0x, 1.1x, 1.25x).",
+            "Selecione o catálogo IPTV padrão ou desmarque Padrão para usar uma URL M3U personalizada.",
+            "Mantém o canal atual em Picture-in-Picture automaticamente ao voltar para o menu.",
+            "Define a resolução de vídeo preferida quando o canal oferece múltiplas qualidades.",
+            "Ativa ou desativa as legendas (CC) por padrão quando disponíveis no canal.",
+            "Mostra apenas os canais com sinal ativo, ocultando os que estão fora do ar.",
+            "Verifica automaticamente o sinal dos canais em segundo plano e oculta os inativos.",
+            "Coloca seus canais favoritos no topo de todas as listas e buscas.",
+            "Exibe informações do aplicativo, repositório e opção de restauração completa.",
+            "Restaura apenas as configurações da seção visível para os valores padrão.",
+            "Salva as alterações e fecha a janela de configurações.",
+            "Deseja restaurar as opções desta seção para os valores padrão?",
+            "Deseja restaurar os filtros e a ordem de todas as seções?",
+            "RESTAURAR TUDO", "Restaurar todas as preferências",
+            "AVISO: Isso redefinirá TODOS os perfis, favoritos e preferências do aplicativo para o padrão de fábrica.",
+            "Todas as preferências do aplicativo foram restauradas",
+            "Pressione ⭤ para fechar", "Idioma", "Idioma do áudio", "Sem legendas disponíveis neste canal"
+        });
+        addExtra("fr", extraKeys, new String[] {
+            "Favoris", "Général", "Lecture", "Avancé",
+            "+", "Supprimer", "Profil supprimé", "Supprimer le profil actuel et toutes ses préférences ?",
+            "Taille de l'interface", "Petit", "Normal", "Grand", "Très grand",
+            "PiP automatique à la sortie", "Sous-titres (CC)", "Activé", "Désactivé",
+            "Afficher uniquement les chaînes actives",
+            "Le profil enregistrera vos préférences, chaînes favorites, catalogue et langue séparément.",
+            "Change la langue d'affichage des menus, catégories et notifications.",
+            "Ajuste proportionnellement la taille de l'interface (0.8x, 1.0x, 1.1x, 1.25x).",
+            "Choisissez un catalogue IPTV par défaut ou décochez Par défaut pour saisir une URL M3U.",
+            "Garde automatiquement la chaîne en cours en mode PiP lors du retour au menu.",
+            "Sélectionne la résolution vidéo préférée lorsque plusieurs qualités sont disponibles.",
+            "Active ou désactive les sous-titres (CC) par défaut lorsqu'ils sont disponibles.",
+            "Affiche uniquement les chaînes ayant un signal actif.",
+            "Vérifie automatiquement le signal en arrière-plan et masque les chaînes hors ligne.",
+            "Place vos chaînes favorites en haut de toutes les listes.",
+            "Affiche les informations de l'application et la réinitialisation complète.",
+            "Réinitialise uniquement les options de la section affichée aux valeurs par défaut.",
+            "Enregistre et ferme les options.",
+            "Réinitialiser les options de cette section aux valeurs par défaut ?",
+            "Réinitialiser le filtre et l'ordre des sections aux valeurs par défaut ?",
+            "TOUT RÉINITIALISER", "Réinitialiser toutes les préférences",
+            "ATTENTION : Toutes les préférences, profils et favoris de l'application seront définitivement réinitialisés.",
+            "Toutes les préférences de l'application ont été réinitialisées",
+            "Appuyez sur ⭤ pour fermer", "Langue", "Langue audio", "Aucun sous-titre disponible sur cette chaîne"
+        });
+        addExtra("it", extraKeys, new String[] {
+            "Preferiti", "Generale", "Riproduzione", "Avanzate",
+            "+", "Elimina", "Profilo eliminato", "Eliminare il profilo attuale e tutte le sue preferenze?",
+            "Dimensione interfaccia", "Piccolo", "Normale", "Grande", "Extra grande",
+            "PiP automatico all'uscita", "Sottotitoli (CC)", "Attivato", "Disattivato",
+            "Mostra solo canali attivi",
+            "Il profilo salverà le tue preferenze, i canali preferiti, il catalogo e la lingua.",
+            "Cambia la lingua dei menu, delle categorie e delle notifiche.",
+            "Scala le dimensioni dell'interfaccia utente (0.8x, 1.0x, 1.1x, 1.25x).",
+            "Scegli un catalogo IPTV o deseleziona Predefinito per inserire un URL M3U personalizzato.",
+            "Mantiene automaticamente il canale in riproduzione in PiP quando torni al menu.",
+            "Seleziona la risoluzione video preferita quando sono disponibili più qualità.",
+            "Attiva o disattiva i sottotitoli (CC) per impostazione predefinita.",
+            "Mostra solo i canali funzionanti con segnale attivo.",
+            "Verifica automaticamente i canali in background e nasconde quelli senza segnale.",
+            "Mostra i canali preferiti in cima a tutte le liste.",
+            "Mostra le informazioni sull'app e l'opzione di ripristino totale.",
+            "Ripristina solo le opzioni della sezione visibile ai valori predefiniti.",
+            "Salva e chiude le impostazioni.",
+            "Ripristinare le opzioni di questa sezione ai valori predefiniti?",
+            "Ripristinare i filtri e l'ordine delle sezioni ai valori predefiniti?",
+            "RIPRISTINA TUTTO", "Ripristina tutte le preferenze",
+            "ATTENZIONE: Tutte le preferenze, i profili e i preferiti dell'applicazione verranno ripristinati.",
+            "Tutte le preferenze dell'app sono state ripristinate",
+            "Premi ⭤ per chiudere", "Lingua", "Lingua audio", "Nessun sottotitolo disponibile su questo canale"
+        });
+        addExtra("de", extraKeys, new String[] {
+            "Favoriten", "Allgemein", "Wiedergabe", "Erweitert",
+            "+", "Löschen", "Profil gelöscht", "Aktuelles Profil und alle Einstellungen löschen?",
+            "Oberflächengröße", "Klein", "Normal", "Groß", "Extra groß",
+            "Automatisches PiP beim Verlassen", "Untertitel (CC)", "Aktiviert", "Deaktiviert",
+            "Nur aktive Kanäle anzeigen",
+            "Das Profil speichert Ihre Einstellungen, Favoriten, Katalog und Sprache separat.",
+            "Ändert die Anzeigesprache von Menüs, Kategorien und Hinweisen.",
+            "Skaliert die Größe der Benutzeroberfläche (0.8x, 1.0x, 1.1x, 1.25x).",
+            "Wählen Sie einen IPTV-Katalog oder deaktivieren Sie Standard für eine eigene M3U-URL.",
+            "Behält den aktuellen Kanal beim Wechsel ins Menü automatisch im PiP-Fenster bei.",
+            "Wählt die bevorzugte Videoauflösung bei mehreren verfügbaren Streams.",
+            "Aktiviert oder deaktiviert Untertitel (CC) standardmäßig.",
+            "Zeigt nur funktionierende Kanäle mit aktivem Signal an.",
+            "Prüft Kanäle automatisch im Hintergrund und blendet inaktive aus.",
+            "Zeigt Favoriten in allen Listen ganz oben an.",
+            "Zeigt App-Informationen und die vollständige Zurücksetzung an.",
+            "Setzt nur die Einstellungen des aktuell sichtbaren Bereichs zurück.",
+            "Schließt das Einstellungsmenü.",
+            "Einstellungen in diesem Bereich auf Standardwerte zurücksetzen?",
+            "Filter und Sortierung aller Bereiche zurücksetzen?",
+            "ALLES ZURÜCKSETZEN", "Alle Einstellungen zurücksetzen",
+            "WARNUNG: Hiermit werden ALLE Profile, Favoriten und Einstellungen der gesamten App unwiderruflich zurückgesetzt.",
+            "Alle App-Einstellungen wurden zurückgesetzt",
+            "Drücke ⭤ zum Schließen", "Sprache", "Audiosprache", "Keine Untertitel für diesen Kanal verfügbar"
+        });
+        addExtra("ca", extraKeys, new String[] {
+            "Favorits", "General", "Reproducció", "Avançat",
+            "+", "Eliminar", "Perfil eliminat", "Vols eliminar el perfil actual i totes les seves preferències?",
+            "Mida de la interfície", "Petit", "Normal", "Gran", "Extra gran",
+            "PiP automàtic en sortir", "Subtítols (CC)", "Activat", "Desactivat",
+            "Mostrar només canals actius",
+            "El perfil desarà les teves preferències, canals favorits, catàleg i idioma de forma independent.",
+            "Canvia l'idioma dels menús, seccions i notificacions de l'aplicació.",
+            "Ajusta proporcionalment les mides de la interfície (0.8x, 1.0x, 1.1x, 1.25x).",
+            "Selecciona el catàleg IPTV predeterminat o desmarca Predeterminat per usar una URL M3U pròpia.",
+            "En sortir al menú principal, manté el canal actiu en finestra flotant (PiP).",
+            "Tria la resolució de vídeo preferida quan el canal ofereix múltiples qualitats.",
+            "Activa o desactiva els subtítols (CC) per defecte quan estiguin disponibles.",
+            "Mostra únicament els canals que funcionen amb senyal actiu.",
+            "Comprova en segon pla l'estat dels canals i amaga els que no tenen senyal.",
+            "Col·loca els teus canals favorits a dalt de tot en totes les llistes.",
+            "Mostra la informació de l'aplicació i l'opció de restabliment total.",
+            "Restableix únicament les opcions de la secció visible actualment.",
+            "Tanca el menú de configuració.",
+            "Vols restablir les opcions d'aquesta secció als valors predeterminats?",
+            "Vols restablir el filtre i l'ordre de totes les seccions?",
+            "RESTABLIR TOT", "Restablir totes les preferències",
+            "ADVERTÈNCIA: S'esborraran i es restabliran TOTES les preferències, perfils i favorits de tota l'aplicació.",
+            "S'han restablert totes les preferències de l'aplicació",
+            "Prem ⭤ per tancar", "Idioma", "Idioma d'àudio", "No hi ha subtítols disponibles en aquest canal"
+        });
+
+        String[] ovKeys = {
+            "opt_title", "partial_audio_modal", "partial_video_modal", "player_btn", "ok_btn",
+            "audio_only_persist", "video_only_title", "side_close_hint_text",
+            "select_all", "deselect_all",
+            "confirm_select_all", "confirm_deselect_all", "profile_add_item",
+            "opt_custom_url_label", "custom_url_locked_hint", "hint_custom_url",
+            "hint_iptv_catalog", "hint_ui_size", "cc_on_toast", "cc_off_toast", "hint_close",
+            "hint_only_active", "hint_auto_hide_dead",
+            "reset_general_confirm", "hint_reset_general",
+            "hint_filter_section", "hint_filter_reorder", "hint_filter_mark_all",
+            "hint_filter_unmark_all", "hint_filter_reset"
+        };
+        addOverride("en", ovKeys, new String[] {
+            "Options",
+            "This channel is only sending audio right now, no picture.\n\nThis usually comes from the provider's stream, not from your device or connection. You can keep listening, or try opening it in another player.",
+            "This channel is only sending picture right now, no sound.\n\nThis usually comes from the provider's stream, not from your device or connection. You can keep watching, or try opening it in another player.",
+            "Open in another player", "Got it",
+            "Audio only: the provider isn't sending picture on this channel right now.",
+            "No sound", "Press ◀ or ▶ to close",
+            "Check all", "Uncheck all",
+            "Check all sections? Your current selection will be replaced.",
+            "Uncheck all sections? Your current selection will be replaced.",
+            "+ Add profile", "Use custom URL",
+            "Custom URL mode is on (Advanced). Press OK here to switch back to the catalog.",
+            "Load your own M3U playlist from a web address or your local network (e.g. 192.168.1.100:8080/playlist.m3u). While on, the catalog in General is disabled; your URL is remembered if you disable it.",
+            "Free public channel catalog from iptv-org, grouped by language.",
+            "Adjusts the size of menus, buttons, and text across the app.",
+            "Subtitles on", "Subtitles off",
+            "Closes the current window.",
+            "Shows only channels with an active signal, hiding unresponsive ones. This option does not guarantee that a channel's stream will be available.",
+            "Automatically checks channels in the background and hides offline ones. This option does not guarantee that a channel's stream will be available.",
+            "Reset General settings to their default values? This will not delete the profile.",
+            "Restores General settings to their default values. This will not delete the profile.",
+            "Check or uncheck a section to show or hide it in the menu and in All.",
+            "Use ▲ and ▼ to change the display order of sections in the menu.",
+            "Marks all sections as visible in the menu.",
+            "Unmarks all sections so none are shown in the menu.",
+            "Restores section visibility, order, and pinned favorite sections to default."
+        });
+        addOverride("es", ovKeys, new String[] {
+            "Opciones",
+            "Este canal sólo está enviando audio en este momento, sin imagen.\n\nNormalmente se debe a la transmisión del proveedor, no a tu dispositivo ni a tu conexión. Puedes seguir escuchándolo o probar a abrirlo en otro reproductor.",
+            "Este canal sólo está enviando imagen en este momento, sin sonido.\n\nNormalmente se debe a la transmisión del proveedor, no a tu dispositivo ni a tu conexión. Puedes seguir viéndolo o probar a abrirlo en otro reproductor.",
+            "Abrir en otro reproductor", "Entendido",
+            "Sólo audio: el proveedor no está enviando imagen en este canal ahora mismo.",
+            "Sin sonido", "Presiona ◀ o ▶ para cerrar",
+            "Marcar todas", "Desmarcar todas",
+            "¿Marcar todas las secciones? Se reemplazará tu selección actual.",
+            "¿Desmarcar todas las secciones? Se reemplazará tu selección actual.",
+            "+ Añadir perfil", "Usar URL personalizada",
+            "El modo URL personalizada está activo en Avanzado. Pulsa OK aquí para volver al catálogo.",
+            "Carga tu propia lista M3U desde una dirección web o de tu red local (p. ej. 192.168.1.100:8080/playlist.m3u). Mientras está activo, el catálogo de General queda desactivado; tu URL se recuerda si lo desactivas.",
+            "Catálogo público y gratuito de canales de iptv-org, agrupado por idioma.",
+            "Ajusta el tamaño de los menús, botones y textos de la aplicación.",
+            "Subtítulos activados", "Subtítulos desactivados",
+            "Cierra la ventana actual.",
+            "Muestra únicamente los canales que tienen señal activa, ocultando los que no responden. Esta opción no garantiza que la transmisión de algún canal esté disponible.",
+            "Comprueba en segundo plano el estado de los canales y oculta automáticamente los que no tienen señal. Esta opción no garantiza que la transmisión de algún canal esté disponible.",
+            "¿Deseas restablecer las opciones de General a sus valores predeterminados? Esto no eliminará el perfil.",
+            "Restablece las opciones de General a sus valores predeterminados. Esto no eliminará el perfil.",
+            "Marca o desmarca una sección para mostrarla u ocultarla en el menú y en Todos.",
+            "Usa ▲ y ▼ para cambiar el orden en que aparecen las secciones en el menú.",
+            "Marca todas las secciones para mostrarlas en el menú.",
+            "Desmarca todas las secciones para ocultarlas del menú.",
+            "Restablece la visibilidad, el orden y las secciones favoritas a sus valores por defecto."
+        });
+        addOverride("pt", ovKeys, new String[] {
+            "Opções",
+            "Este canal está enviando apenas áudio no momento, sem imagem.\n\nIsso geralmente vem da transmissão do provedor, não do seu aparelho nem da sua conexão. Você pode continuar ouvindo ou tentar abrir em outro player.",
+            "Este canal está enviando apenas imagem no momento, sem som.\n\nIsso geralmente vem da transmissão do provedor, não do seu aparelho nem da sua conexão. Você pode continuar assistindo ou tentar abrir em outro player.",
+            "Abrir em outro player", "Entendi",
+            "Só áudio: o provedor não está enviando imagem neste canal agora.",
+            "Sem som", "Pressione ◀ ou ▶ para fechar",
+            "Marcar todas", "Desmarcar todas",
+            "Marcar todas as seções? Sua seleção atual será substituída.",
+            "Desmarcar todas as seções? Sua seleção atual será substituída.",
+            "+ Adicionar perfil", "Usar URL personalizada",
+            "O modo URL personalizada está ativo em Avançado. Pressione OK aqui para voltar ao catálogo.",
+            "Carregue sua própria lista M3U de um endereço web ou da rede local (ex.: 192.168.1.100:8080/playlist.m3u). Enquanto ativo, o catálogo em Geral fica desativado; sua URL é lembrada se você desativar.",
+            "Catálogo público e gratuito de canais do iptv-org, agrupado por idioma.",
+            "Ajusta o tamanho dos menus, botões e textos do aplicativo.",
+            "Legendas ativadas", "Legendas desativadas",
+            "Fecha a janela atual.",
+            "Mostra apenas os canais com sinal ativo, ocultando os que não respondem. Esta opção não garante que a transmissão de algum canal esteja disponível.",
+            "Verifica automaticamente os canais em segundo plano e oculta os inativos. Esta opção não garante que a transmissão de algum canal esteja disponível.",
+            "Deseja restaurar as opções de Geral para os valores padrão? Isso não excluirá o perfil.",
+            "Restaura as opções de Geral para os valores padrão. Isso não excluirá o perfil.",
+            "Marque ou desmarque uma seção para exibi-la ou ocultá-la no menu e em Todos.",
+            "Use ▲ e ▼ para alterar a ordem das seções no menu.",
+            "Marca todas as seções para exibi-las no menu.",
+            "Desmarca todas as seções para ocultá-las do menu.",
+            "Restaura a visibilidade, a ordem e as seções favoritas para os valores padrão."
+        });
+        addOverride("fr", ovKeys, new String[] {
+            "Options",
+            "Cette chaîne n'envoie que le son pour le moment, sans image.\n\nCela vient généralement du flux du fournisseur, pas de votre appareil ni de votre connexion. Vous pouvez continuer à écouter ou essayer un autre lecteur.",
+            "Cette chaîne n'envoie que l'image pour le moment, sans son.\n\nCela vient généralement du flux du fournisseur, pas de votre appareil ni de votre connexion. Vous pouvez continuer à regarder ou essayer un autre lecteur.",
+            "Ouvrir dans un autre lecteur", "Compris",
+            "Son uniquement : le fournisseur n'envoie pas d'image sur cette chaîne pour le moment.",
+            "Sans son", "Appuyez sur ◀ ou ▶ pour fermer",
+            "Tout cocher", "Tout décocher",
+            "Cocher toutes les sections ? Votre sélection actuelle sera remplacée.",
+            "Décocher toutes les sections ? Votre sélection actuelle sera remplacée.",
+            "+ Ajouter un profil", "Utiliser une URL personnalisée",
+            "Le mode URL personnalisée est actif (Avancé). Appuyez sur OK ici pour revenir au catalogue.",
+            "Chargez votre propre liste M3U depuis une adresse web ou le réseau local (ex. 192.168.1.100:8080/playlist.m3u). Tant qu'il est actif, le catalogue de Général est désactivé ; votre URL est conservée si vous le désactivez.",
+            "Catalogue public et gratuit de chaînes iptv-org, classé par langue.",
+            "Ajuste la taille des menus, des boutons et des textes de l'application.",
+            "Sous-titres activés", "Sous-titres désactivés",
+            "Ferme la fenêtre actuelle.",
+            "Affiche uniquement les chaînes ayant un signal actif. Cette option ne garantit pas que la diffusion d'une chaîne soit disponible.",
+            "Vérifie automatiquement le signal en arrière-plan et masque les chaînes hors ligne. Cette option ne garantit pas que la diffusion d'une chaîne soit disponible.",
+            "Réinitialiser les options de Général aux valeurs par défaut ? Cela ne supprimera pas le profil.",
+            "Réinitialise les options de Général aux valeurs par défaut. Cela ne supprimera pas le profil.",
+            "Cochez ou décochez une section pour l'afficher ou la masquer dans le menu et dans Tous.",
+            "Utilisez ▲ et ▼ pour modifier l'ordre des sections dans le menu.",
+            "Coche toutes les sections pour les afficher dans le menu.",
+            "Décoche toutes les sections pour les masquer du menu.",
+            "Réinitialise la visibilité, l'ordre et les sections favorites par défaut."
+        });
+        addOverride("it", ovKeys, new String[] {
+            "Opzioni",
+            "Questo canale sta trasmettendo solo audio al momento, senza immagine.\n\nDi solito dipende dalla trasmissione del fornitore, non dal tuo dispositivo né dalla tua connessione. Puoi continuare ad ascoltare o provare un altro lettore.",
+            "Questo canale sta trasmettendo solo immagini al momento, senza audio.\n\nDi solito dipende dalla trasmissione del fornitore, non dal tuo dispositivo né dalla tua connessione. Puoi continuare a guardare o provare un altro lettore.",
+            "Apri in un altro lettore", "Ho capito",
+            "Solo audio: il fornitore non sta inviando immagini su questo canale al momento.",
+            "Senza audio", "Premi ◀ o ▶ per chiudere",
+            "Seleziona tutte", "Deseleziona tutte",
+            "Selezionare tutte le sezioni? La selezione attuale verrà sostituita.",
+            "Deselezionare tutte le sezioni? La selezione attuale verrà sostituita.",
+            "+ Aggiungi profilo", "Usa URL personalizzato",
+            "La modalità URL personalizzato è attiva (Avanzate). Premi OK qui per tornare al catalogo.",
+            "Carica la tua lista M3U da un indirizzo web o dalla rete locale (es. 192.168.1.100:8080/playlist.m3u). Finché è attivo, il catalogo in Generale è disattivato; il tuo URL viene ricordato se lo disattivi.",
+            "Catalogo pubblico e gratuito di canali iptv-org, diviso per lingua.",
+            "Regola la dimensione di menu, pulsanti e testi dell'applicazione.",
+            "Sottotitoli attivati", "Sottotitoli disattivati",
+            "Chiude la finestra corrente.",
+            "Mostra solo i canali funzionanti con segnale attivo. Questa opzione non garantisce che la trasmissione di un canale sia disponibile.",
+            "Verifica automaticamente i canali in background e nasconde quelli senza segnale. Questa opzione non garantisce che la trasmissione di un canale sia disponibile.",
+            "Ripristinare le opzioni di Generale ai valori predefiniti? Questo non eliminerà il profilo.",
+            "Ripristina le opzioni di Generale ai valori predefiniti. Questo non eliminerà il profilo.",
+            "Seleziona o deseleziona una sezione per mostrarla o nasconderla nel menu e in Tutti.",
+            "Usa ▲ e ▼ per cambiare l'ordine delle sezioni nel menu.",
+            "Seleziona tutte le sezioni per mostrarle nel menu.",
+            "Deseleziona tutte le sezioni per nasconderle dal menu.",
+            "Ripristina visibilità, ordine e sezioni preferite ai valori predefiniti."
+        });
+        addOverride("de", ovKeys, new String[] {
+            "Optionen",
+            "Dieser Kanal sendet gerade nur Ton, kein Bild.\n\nDas liegt meist am Stream des Anbieters, nicht an deinem Gerät oder deiner Verbindung. Du kannst weiter zuhören oder einen anderen Player ausprobieren.",
+            "Dieser Kanal sendet gerade nur Bild, keinen Ton.\n\nDas liegt meist am Stream des Anbieters, nicht an deinem Gerät oder deiner Verbindung. Du kannst weiterschauen oder einen anderen Player ausprobieren.",
+            "In anderem Player öffnen", "Verstanden",
+            "Nur Ton: Der Anbieter sendet auf diesem Kanal gerade kein Bild.",
+            "Kein Ton", "◀ oder ▶ drücken zum Schließen",
+            "Alle markieren", "Alle abwählen",
+            "Alle Bereiche markieren? Deine aktuelle Auswahl wird ersetzt.",
+            "Alle Bereiche abwählen? Deine aktuelle Auswahl wird ersetzt.",
+            "+ Profil hinzufügen", "Eigene URL verwenden",
+            "Der Modus Eigene URL ist aktiv (Erweitert). Drücke hier OK, um zum Katalog zurückzukehren.",
+            "Lade deine eigene M3U-Liste von einer Webadresse oder aus dem Heimnetz (z. B. 192.168.1.100:8080/playlist.m3u). Solange aktiv, ist der Katalog unter Allgemein deaktiviert; deine URL bleibt beim Deaktivieren gespeichert.",
+            "Kostenloser öffentlicher Senderkatalog von iptv-org, nach Sprache sortiert.",
+            "Passt die Größe von Menüs, Schaltflächen und Texten in der App an.",
+            "Untertitel an", "Untertitel aus",
+            "Schließt das aktuelle Fenster.",
+            "Zeigt nur funktionierende Kanäle mit aktivem Signal an. Diese Option garantiert nicht, dass der Stream eines Kanals verfügbar ist.",
+            "Prüft Kanäle automatisch im Hintergrund und blendet inaktive aus. Diese Option garantiert nicht, dass der Stream eines Kanals verfügbar ist.",
+            "Einstellungen in Allgemein auf Standardwerte zurücksetzen? Das Profil wird dabei nicht gelöscht.",
+            "Setzt die Einstellungen in Allgemein zurück. Das Profil wird dabei nicht gelöscht.",
+            "Markiere oder entferne Bereiche, um sie im Menü und unter Alle ein- oder auszublenden.",
+            "Nutze ▲ und ▼, um die Reihenfolge der Bereiche im Menü zu ändern.",
+            "Markiert alle Bereiche als sichtbar im Menü.",
+            "Wählt alle Bereiche ab, sodass keiner im Menü angezeigt wird.",
+            "Setzt Sichtbarkeit, Reihenfolge und favorisierte Bereiche zurück."
+        });
+        addOverride("ca", ovKeys, new String[] {
+            "Opcions",
+            "Aquest canal només envia àudio ara mateix, sense imatge.\n\nNormalment és cosa de la transmissió del proveïdor, no del teu dispositiu ni de la teva connexió. Pots continuar escoltant o provar un altre reproductor.",
+            "Aquest canal només envia imatge ara mateix, sense so.\n\nNormalment és cosa de la transmissió del proveïdor, no del teu dispositiu ni de la teva connexió. Pots continuar mirant o provar un altre reproductor.",
+            "Obrir en un altre reproductor", "Entesos",
+            "Només àudio: el proveïdor no envia imatge en aquest canal ara mateix.",
+            "Sense so", "Prem ◀ o ▶ per tancar",
+            "Marcar totes", "Desmarcar totes",
+            "Marcar totes les seccions? Se substituirà la selecció actual.",
+            "Desmarcar totes les seccions? Se substituirà la selecció actual.",
+            "+ Afegir perfil", "Usar URL personalitzada",
+            "El mode URL personalitzada és actiu a Avançat. Prem OK aquí per tornar al catàleg.",
+            "Carrega la teva pròpia llista M3U des d'una adreça web o de la xarxa local (p. ex. 192.168.1.100:8080/playlist.m3u). Mentre és actiu, el catàleg de General queda desactivat; la URL es recorda si el desactives.",
+            "Catàleg públic i gratuït de canals d'iptv-org, agrupat per idioma.",
+            "Ajusta la mida dels menús, botons i textos de l'aplicació.",
+            "Subtítols activats", "Subtítols desactivats",
+            "Tanca la finestra actual.",
+            "Mostra únicament els canals que funcionen amb senyal actiu. Aquesta opció no garanteix que la transmissió d'algun canal estigui disponible.",
+            "Comprova en segon pla l'estat dels canals i amaga els que no tenen senyal. Aquesta opció no garanteix que la transmissió d'algun canal estigui disponible.",
+            "Vols restablir les opcions de General als valors predeterminats? Això no eliminarà el perfil.",
+            "Restableix les opcions de General als valors predeterminats. Això no eliminarà el perfil.",
+            "Marca o desmarca una secció per mostrar-la o amagar-la al menú i a Tots.",
+            "Usa ▲ i ▼ per canviar l'ordre de les seccions al menú.",
+            "Marca totes les seccions per mostrar-les al menú.",
+            "Desmarca totes les seccions per amagar-les del menú.",
+            "Restableix la visibilitat, l'ordre i les seccions favorites per defecte."
+        });
+    }
+
+    private static void addOverride(String code, String[] keys, String[] vals) {
+        Map<String, String> m = new HashMap<>(keys.length * 2);
+        for (int i = 0; i < keys.length && i < vals.length; i++) m.put(keys[i], vals[i]);
+        OVERRIDE_DICT.put(code, m);
     }
 
     private static void addLang(String code, String[] vals) {
@@ -434,8 +889,14 @@ final class I18n {
         CAT_DICT.put(code, m);
     }
 
+    private static void addExtra(String code, String[] keys, String[] vals) {
+        Map<String, String> m = new HashMap<>(keys.length * 2);
+        for (int i = 0; i < keys.length && i < vals.length; i++) m.put(keys[i], vals[i]);
+        EXTRA_DICT.put(code, m);
+    }
+
     static void init(Context c) {
-        SharedPreferences prefs = c.getSharedPreferences("iptv", Context.MODE_PRIVATE);
+        SharedPreferences prefs = Profiles.getPrefs(c);
         setLanguage(prefs.getString("ui_lang", "en"));
     }
 
@@ -455,13 +916,27 @@ final class I18n {
     static String currentLang() { return activeLang; }
 
     static String tr(String key) {
+        Map<String, String> om = OVERRIDE_DICT.get(activeLang);
+        if (om == null) om = OVERRIDE_DICT.get("en");
+        if (om != null) {
+            String v = om.get(key);
+            if (v != null) return v;
+        }
         Map<String, String> m = DICT.get(activeLang);
         if (m != null) {
             String v = m.get(key);
             if (v != null) return v;
         }
+        Map<String, String> em = EXTRA_DICT.get(activeLang);
+        if (em != null) {
+            String v = em.get(key);
+            if (v != null) return v;
+        }
         Map<String, String> en = DICT.get("en");
         String fallback = en != null ? en.get(key) : null;
+        if (fallback != null) return fallback;
+        Map<String, String> een = EXTRA_DICT.get("en");
+        fallback = een != null ? een.get(key) : null;
         return fallback != null ? fallback : key;
     }
 

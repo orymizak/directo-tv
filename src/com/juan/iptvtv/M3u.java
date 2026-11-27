@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
 /** Parser M3U/M3U8 ligero (formato #EXTINF de iptv-org y similares). */
 final class M3u {
     private static final Pattern ATTR = Pattern.compile("([\\w-]+)=\"([^\"]*)\"");
-    private static final Pattern QUALITY = Pattern.compile("\\s*\\((\\d{3,4}[pi]|4K|UHD|FHD|HD|SD)\\)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern QUALITY = Pattern.compile("\\s*\\((\\d{3,4}[pi]|4K|2K|UHD|FHD|HD|SD)\\)", Pattern.CASE_INSENSITIVE);
     private static final Pattern TAGS = Pattern.compile("\\s*\\[[^\\]]*\\]");
     private static final Map<String, String> ES = new HashMap<>();
 
@@ -45,19 +45,34 @@ final class M3u {
                 .replaceAll("\\p{M}+", "").toLowerCase(Locale.ROOT);
     }
 
-    static String[] parseGroups(String raw) {
-        String defaultOther = I18n.category("undefined");
-        if (raw == null || raw.trim().isEmpty()) return new String[] { defaultOther };
+    static String[] parseGroupKeys(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return new String[] { "undefined" };
         String[] parts = raw.split(";");
         List<String> out = new ArrayList<>();
         for (String p : parts) {
-            p = p.trim();
+            p = p.trim().toLowerCase(Locale.ROOT);
             if (p.isEmpty()) continue;
-            String g = I18n.category(p);
+            if (!out.contains(p)) out.add(p);
+        }
+        if (out.isEmpty()) out.add("undefined");
+        return out.toArray(new String[0]);
+    }
+
+    static String[] translateGroupKeys(String[] keys) {
+        if (keys == null || keys.length == 0) {
+            return new String[] { I18n.category("undefined") };
+        }
+        List<String> out = new ArrayList<>(keys.length);
+        for (String k : keys) {
+            String g = I18n.category(k);
             if (!out.contains(g)) out.add(g);
         }
-        if (out.isEmpty()) out.add(defaultOther);
+        if (out.isEmpty()) out.add(I18n.category("undefined"));
         return out.toArray(new String[0]);
+    }
+
+    static String[] parseGroups(String raw) {
+        return translateGroupKeys(parseGroupKeys(raw));
     }
 
     /** Devuelve el texto tras la primera coma que no esté entre comillas. */
@@ -109,7 +124,8 @@ final class M3u {
                         else if (k.equals("http-user-agent")) cur.userAgent = m.group(2);
                         else if (k.equals("http-referrer") || k.equals("http-referer")) cur.referrer = m.group(2);
                     }
-                    cur.groups = parseGroups(groupRaw);
+                    cur.groupKeys = parseGroupKeys(groupRaw);
+                    cur.groups = translateGroupKeys(cur.groupKeys);
                     String title = titleOf(line);
                     Matcher qm = QUALITY.matcher(title);
                     if (qm.find()) cur.quality = qm.group(1);
@@ -125,7 +141,10 @@ final class M3u {
                     if (k.equals("http-user-agent")) cur.userAgent = v;
                     else if (k.equals("http-referrer") || k.equals("http-referer")) cur.referrer = v;
                 } else if (line.startsWith("#EXTGRP:")) {
-                    if (cur != null) cur.groups = parseGroups(line.substring(8));
+                    if (cur != null) {
+                        cur.groupKeys = parseGroupKeys(line.substring(8));
+                        cur.groups = translateGroupKeys(cur.groupKeys);
+                    }
                 } else if (line.charAt(0) != '#') {
                     if (!isSupportedStreamUrl(line)) {
                         cur = null;
@@ -134,7 +153,8 @@ final class M3u {
                     if (cur == null) {
                         cur = new Channel();
                         cur.name = line;
-                        cur.groups = parseGroups(null);
+                        cur.groupKeys = parseGroupKeys(null);
+                        cur.groups = translateGroupKeys(cur.groupKeys);
                     }
                     cur.url = line;
                     cur.key = normalize(cur.name);

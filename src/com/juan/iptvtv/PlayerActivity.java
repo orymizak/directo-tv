@@ -6,6 +6,12 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BlurMaskFilter;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
@@ -15,20 +21,21 @@ import android.os.SystemClock;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextClock;
 import android.widget.TextView;
-import android.widget.Toast;
 import android.widget.VideoView;
 
 import java.util.ArrayList;
@@ -38,25 +45,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** Fullscreen video player with remote control (TV), touch gestures, and Picture-in-Picture (PiP) support. */
+/** Fullscreen video player with remote control (TV), touch gestures, CC subtitles, and fluid Picture-in-Picture (PiP). */
 public class PlayerActivity extends Activity {
     private static final int LOAD_TIMEOUT_MS = 30000;
     private static final int OSD_MS = 6000;
+    private static final long PIP_CLOSE_COOLDOWN_MS = 750L;
     private static final long SLEEP_FADE_WINDOW_MS = 5L * 60 * 1000; // last 5 minutes
     private static final long SLEEP_FADE_STEP_MS = 30L * 1000;       // 10% every 30 seconds
-    private static final int[] BRIGHTNESS_LEVELS = { 100, 50, 25, 0 };
+    private static final int[] BRIGHTNESS_LEVELS = { 100, 50, 25, 10, 0 };
     private static final int[] SLEEP_OPTIONS_MIN = { 0, 10, 30, 60, 90, 120 };
 
-    private static final ColorStateList FAV_ACTIVE_TEXT_COLORS = new ColorStateList(
-            new int[][] {
-                new int[] { android.R.attr.state_focused },
-                new int[] { android.R.attr.state_pressed },
-                new int[] { android.R.attr.state_hovered },
-                new int[] { android.R.attr.state_selected },
-                new int[] { }
-            },
-            new int[] { 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFFFFB900 }
-    );
+    private static final ColorStateList ACTIVE_YELLOW_COLORS = ColorStateList.valueOf(0xFFFFB900);
 
     private static final ColorStateList DEFAULT_BTN_TEXT_COLORS = new ColorStateList(
             new int[][] {
@@ -69,19 +68,46 @@ public class PlayerActivity extends Activity {
             new int[] { 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFFFFFFFF }
     );
 
+    private static final ColorStateList DISABLED_GRAY_COLORS = new ColorStateList(
+            new int[][] {
+                new int[] { android.R.attr.state_focused },
+                new int[] { android.R.attr.state_pressed },
+                new int[] { android.R.attr.state_hovered },
+                new int[] { android.R.attr.state_selected },
+                new int[] { }
+            },
+            new int[] { 0xFF444444, 0xFF444444, 0xFF444444, 0xFF444444, 0xFF707888 }
+    );
+
+    // Estado de Sleep general compartido mientras la aplicación esté abierta (solo en la sesión)
+    private static int globalSleepMinutes = 0;
+    private static long globalSleepEndElapsedMs = 0L;
+
+    static void clearGlobalSleep() {
+        globalSleepMinutes = 0;
+        globalSleepEndElapsedMs = 0L;
+    }
+
+    static float getSleepFadeFactor() {
+        if (globalSleepEndElapsedMs <= 0L) return 1.0f;
+        long rem = globalSleepEndElapsedMs - SystemClock.elapsedRealtime();
+        if (rem <= 0L) return 0.0f;
+        return computeSleepVolumeFactor(rem);
+    }
+
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private VideoView video, pipVideo;
-    private ImageView musicIcon, osdLogo;
+    private VideoView video;
+    private FrameLayout pipVideoContainer;
+    private ImageView musicIcon, osdLogo, bigPlayIcon;
     private MetroLoaderView progress;
-    private View osd, root, brightnessOverlay, sleepBlackout, pipBox;
+    private View osd, osdClockBox, bottomRightHud, root, brightnessOverlay, pipBrightnessOverlay, sleepBlackout, pipBox, bigPlayBtn, sidePanel;
     private HorizontalScrollView topControls;
-    private TextView error, osdNum, osdName, osdInfo, sleepBadge, pipTitle, pipHint;
+    private TextView error, osdNum, osdName, osdInfo, sleepBadge, pipTitle, pipHint, sideCloseHint, ccSubtitleView;
     private TextClock osdClock;
-    private Button backBtn, channelsBtn, pauseBtn, pipBtn, prevBtn, nextBtn, favBtn, sleepBtn, brightnessBtn, qualityBtn;
+    private Button backBtn, channelsBtn, pauseBtn, pipBtn, favBtn, sleepBtn, brightnessBtn, audioLangBtn, ccBtn, qualityBtn;
     private Button[] navButtons;
     private ListView side;
-    private ArrayAdapter<String> sideAdapter;
-    private final List<String> sideLabels = new ArrayList<>();
+    private SideChannelAdapter sideAdapter;
     private List<Channel> list;
     private Set<String> favs = new HashSet<>();
     private SharedPreferences prefs;
@@ -93,17 +119,34 @@ public class PlayerActivity extends Activity {
     private boolean isPaused = false;
     private boolean videoRendered = false;
     private boolean pipLongPressHandled = false;
+    private boolean userLeavingWithAutoPip = false;
+    private long pipDismissCooldownUntil = 0L;
     private String currentStreamUrl = "";
 
     private List<Hls.Variant> variants = new ArrayList<>();
     private int currentVariant = -1;
+    /** Session-only quality override: >=0 height or 0=auto, -1=audio-only, Integer.MIN_VALUE = use global setting */
+    private int sessionQualityHeight = Integer.MIN_VALUE;
+    private int activeQualityHeight = 720;
     private String activeQualityLabel = "";
     private int playToken = 0;
 
+    // Pistas de audio y subtítulos / Closed Captions (CC) reales detectadas en MediaPlayer
+    private static final class MediaTrackItem {
+        final int trackIndex;
+        final String label;
+        MediaTrackItem(int idx, String lbl) { trackIndex = idx; label = lbl; }
+    }
+    private final List<MediaTrackItem> audioTracks = new ArrayList<>();
+    private int selectedAudioTrackIndex = -1;
+    private final List<MediaTrackItem> ccTracks = new ArrayList<>();
+    private int selectedCcTrackIndex = -1;
+    /** Última pista CC usada, para que el toggle la recupere al reactivar. */
+    private int lastCcTrackIndex = -1;
+    private boolean ccDefaultAppliedForChannel = false;
+
     private int brightnessIdx = 0;
 
-    private int sleepMinutes = 0;
-    private long sleepEndElapsedMs = 0L;
     private boolean sleepCompleted = false;
     private float currentVolumeFactor = 1.0f;
 
@@ -113,8 +156,8 @@ public class PlayerActivity extends Activity {
     private final Runnable sleepTick = new Runnable() {
         @Override
         public void run() {
-            if (sleepEndElapsedMs <= 0L || sleepCompleted || isFinishing()) return;
-            long rem = sleepEndElapsedMs - SystemClock.elapsedRealtime();
+            if (globalSleepEndElapsedMs <= 0L || sleepCompleted || isFinishing()) return;
+            long rem = globalSleepEndElapsedMs - SystemClock.elapsedRealtime();
             if (rem <= 0L) {
                 triggerSleepStandby();
                 return;
@@ -123,6 +166,7 @@ public class PlayerActivity extends Activity {
             if (Math.abs(vol - currentVolumeFactor) >= 0.01f) {
                 currentVolumeFactor = vol;
                 applyPlayerVolume();
+                applyBrightnessLevel(false);
             }
             updateSleepBadge(rem);
             ui.postDelayed(this, 1000L);
@@ -147,7 +191,7 @@ public class PlayerActivity extends Activity {
         if (list == null || list.isEmpty()) { finish(); return; }
         setContentView(R.layout.activity_player);
         Fonts.apply(this, findViewById(android.R.id.content));
-        prefs = getSharedPreferences("iptv", MODE_PRIVATE);
+        prefs = Profiles.getPrefs(this);
         favs = new HashSet<>(prefs.getStringSet("favs", Collections.<String>emptySet()));
 
         root = findViewById(R.id.root);
@@ -156,44 +200,54 @@ public class PlayerActivity extends Activity {
         progress = findViewById(R.id.progress);
         error = findViewById(R.id.error);
         osd = findViewById(R.id.osd);
+        osdClockBox = findViewById(R.id.osd_clock_box);
+        bottomRightHud = findViewById(R.id.bottom_right_hud);
         topControls = findViewById(R.id.top_controls);
         osdLogo = findViewById(R.id.osd_logo);
         osdNum = findViewById(R.id.osd_num);
         osdName = findViewById(R.id.osd_name);
         osdInfo = findViewById(R.id.osd_info);
         osdClock = findViewById(R.id.osd_clock);
+        sidePanel = findViewById(R.id.side_panel);
+        sideCloseHint = findViewById(R.id.side_close_hint);
         side = findViewById(R.id.side);
         brightnessOverlay = findViewById(R.id.brightness_overlay);
+        pipBrightnessOverlay = findViewById(R.id.pip_brightness_overlay);
+        bigPlayBtn = findViewById(R.id.big_play_btn);
+        bigPlayIcon = findViewById(R.id.big_play_icon);
         sleepBadge = findViewById(R.id.sleep_badge);
         sleepBlackout = findViewById(R.id.sleep_blackout);
         pipBox = findViewById(R.id.pip_box);
-        pipVideo = findViewById(R.id.pip_video);
+        pipVideoContainer = findViewById(R.id.pip_video_container);
         pipTitle = findViewById(R.id.pip_title);
         pipHint = findViewById(R.id.pip_hint);
+        ccSubtitleView = findViewById(R.id.cc_subtitle_view);
         backBtn = findViewById(R.id.btn_back);
         channelsBtn = findViewById(R.id.btn_channels);
         pauseBtn = findViewById(R.id.btn_pause);
         pipBtn = findViewById(R.id.btn_pip);
-        prevBtn = findViewById(R.id.btn_prev);
-        nextBtn = findViewById(R.id.btn_next);
         favBtn = findViewById(R.id.btn_fav);
         sleepBtn = findViewById(R.id.btn_sleep);
         brightnessBtn = findViewById(R.id.btn_brightness);
+        audioLangBtn = findViewById(R.id.btn_audio_lang);
+        ccBtn = findViewById(R.id.btn_cc);
         qualityBtn = findViewById(R.id.btn_quality);
 
         navButtons = new Button[] {
-            backBtn, channelsBtn, pauseBtn, pipBtn, prevBtn, nextBtn, favBtn, sleepBtn, brightnessBtn, qualityBtn
+            backBtn, channelsBtn, pauseBtn, pipBtn, favBtn, sleepBtn, brightnessBtn, audioLangBtn, ccBtn, qualityBtn
         };
 
         backBtn.setText(I18n.tr("back"));
         channelsBtn.setText(I18n.tr("channels_btn"));
         pipBtn.setText(I18n.tr("pip_btn"));
-        prevBtn.setText(I18n.tr("prev"));
-        nextBtn.setText(I18n.tr("next"));
         sleepBtn.setText(I18n.tr("sleep_btn"));
-        qualityBtn.setText(I18n.tr("quality_btn"));
+        if (audioLangBtn != null) audioLangBtn.setText(I18n.tr("audio_lang_btn"));
+        if (ccBtn != null) ccBtn.setText(I18n.tr("cc_btn"));
+        setupSideCloseHint();
         updatePauseButton();
         setupPipView();
+        setupBigPlayButton();
+        resumeGlobalSleepTimerIfActive();
 
         index = Math.max(0, Math.min(getIntent().getIntExtra("index", 0), list.size() - 1));
 
@@ -203,17 +257,17 @@ public class PlayerActivity extends Activity {
         }
         applyBrightnessLevel(false);
 
-        backBtn.setOnClickListener(v -> finish());
+        backBtn.setOnClickListener(v -> exitToMenuWithAutoPip());
         channelsBtn.setOnClickListener(v -> {
             if (isSideOpen()) hideSide(); else showSide();
         });
         pauseBtn.setOnClickListener(v -> togglePause());
-        pipBtn.setOnClickListener(v -> sendCurrentToPipAndExit());
-        prevBtn.setOnClickListener(v -> zap(-1));
-        nextBtn.setOnClickListener(v -> zap(1));
+        pipBtn.setOnClickListener(v -> openPipAndReturnToMenu());
         favBtn.setOnClickListener(v -> toggleCurrentFav());
-        sleepBtn.setOnClickListener(v -> showSleepDialog());
+        sleepBtn.setOnClickListener(v -> cycleSleepTimer());
         brightnessBtn.setOnClickListener(v -> cycleBrightness());
+        if (audioLangBtn != null) audioLangBtn.setOnClickListener(v -> showAudioLangDialog());
+        if (ccBtn != null) ccBtn.setOnClickListener(v -> onCcButtonClicked());
         qualityBtn.setOnClickListener(v -> showQualityDialog());
         error.setOnClickListener(v -> { if (failed) openExternal(); });
         sleepBlackout.setOnClickListener(v -> wakeFromSleepStandby());
@@ -241,10 +295,15 @@ public class PlayerActivity extends Activity {
 
             @Override
             public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (SystemClock.elapsedRealtime() < pipDismissCooldownUntil) {
+                    return true;
+                }
                 if (sleepCompleted) {
                     wakeFromSleepStandby();
                 } else if (isSideOpen()) {
                     hideSide();
+                } else if (isPaused) {
+                    togglePause();
                 } else if (failed) {
                     openExternal();
                 } else if (osd.getVisibility() == View.VISIBLE) {
@@ -286,14 +345,37 @@ public class PlayerActivity extends Activity {
             StreamChecker.get(this).mark(c.url, true);
             if (mp.getVideoWidth() > 0 && mp.getVideoHeight() > 0) {
                 videoRendered = true;
+                activeQualityHeight = mp.getVideoHeight();
+                if (sessionQualityHeight == Integer.MIN_VALUE && currentVariant < 0) {
+                    activeQualityLabel = Hls.standardQualityLabel(mp.getVideoHeight(), 0L, false);
+                }
                 if (musicIcon != null) musicIcon.setVisibility(View.GONE);
+                updateQualityButtonDisplay();
+                updateOsdInfo();
             }
+            mp.setOnTimedTextListener((m, text) -> {
+                if (ccSubtitleView == null) return;
+                if (selectedCcTrackIndex < 0 || text == null || text.getText() == null || text.getText().trim().isEmpty()) {
+                    ccSubtitleView.setText("");
+                    ccSubtitleView.setVisibility(View.GONE);
+                } else {
+                    ccSubtitleView.setText(text.getText().trim());
+                    ccSubtitleView.setVisibility(View.VISIBLE);
+                    updatePipAndCcPositions();
+                }
+            });
+            discoverTracks(mp);
             mp.setOnVideoSizeChangedListener((m, w, h) -> {
                 if (h > 0 && token == playToken) {
                     videoRendered = true;
-                    activeQualityLabel = h + "p";
+                    activeQualityHeight = h;
+                    if (sessionQualityHeight == Integer.MIN_VALUE && currentVariant < 0) {
+                        activeQualityLabel = Hls.standardQualityLabel(h, 0L, false);
+                    }
                     if (musicIcon != null) musicIcon.setVisibility(View.GONE);
                     dismissPartialStreamModal();
+                    discoverTracks(m);
+                    updateQualityButtonDisplay();
                     updateOsdInfo();
                 }
             });
@@ -307,11 +389,21 @@ public class PlayerActivity extends Activity {
                     progress.hideGracefully();
                     if (musicIcon != null) musicIcon.setVisibility(View.GONE);
                     dismissPartialStreamModal();
+                    CustomToast.dismissPersistent();
+                    discoverTracks(m);
+                } else if (what == MediaPlayer.MEDIA_INFO_METADATA_UPDATE
+                        || what == MediaPlayer.MEDIA_INFO_SUBTITLE_TIMED_OUT) {
+                    discoverTracks(m);
                 }
                 return false;
             });
             ui.postDelayed(() -> {
                 if (token != playToken || isFinishing() || failed) return;
+                discoverTracks(mp);
+            }, 2200);
+            ui.postDelayed(() -> {
+                if (token != playToken || isFinishing() || failed) return;
+                discoverTracks(mp);
                 checkStreamTracks(mp, c);
             }, 5500);
         });
@@ -320,11 +412,11 @@ public class PlayerActivity extends Activity {
             if (currentVariant >= 0 && variants.size() > 1) {
                 String failedLabel = variants.get(currentVariant).label;
                 currentVariant = -1;
-                activeQualityLabel = "Auto";
+                sessionQualityHeight = Integer.MIN_VALUE;
+                activeQualityLabel = I18n.tr("opt_q_auto");
                 updateOsdInfo();
-                Toast.makeText(this,
-                        failedLabel + I18n.tr("q_fallback_auto"),
-                        Toast.LENGTH_SHORT).show();
+                updateTopBarHighlightColors();
+                toast(failedLabel + I18n.tr("q_fallback_auto"));
                 startUri(c.url, c);
                 return true;
             }
@@ -333,19 +425,7 @@ public class PlayerActivity extends Activity {
         });
         video.setOnCompletionListener(mp -> showError(I18n.tr("stream_ended")));
 
-        rebuildSideLabels();
-        sideAdapter = new ArrayAdapter<String>(this, R.layout.item_side, sideLabels) {
-            @Override
-            public View getView(int pos, View convertView, android.view.ViewGroup parent) {
-                View v = super.getView(pos, convertView, parent);
-                if (convertView == null) Fonts.apply(PlayerActivity.this, v);
-                if (v instanceof TextView) {
-                    boolean sel = side != null && side.hasFocus() && side.getSelectedItemPosition() == pos;
-                    Fonts.setBoldState((TextView) v, Fonts.get(PlayerActivity.this), Fonts.getBold(PlayerActivity.this), sel);
-                }
-                return v;
-            }
-        };
+        sideAdapter = new SideChannelAdapter();
         side.setAdapter(sideAdapter);
         side.setItemsCanFocus(false);
         side.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -356,6 +436,7 @@ public class PlayerActivity extends Activity {
                 sideAdapter.notifyDataSetChanged();
             }
         });
+        side.setOnFocusChangeListener((v, hasFocus) -> sideAdapter.notifyDataSetChanged());
         side.setOnItemClickListener((p, v, pos, id) -> {
             hideSide();
             if (pos != index || failed) { index = pos; play(); }
@@ -371,10 +452,137 @@ public class PlayerActivity extends Activity {
         });
     }
 
-    // ---------------------------------------------------------------- PiP in Video (muted while watching another channel)
+    private void toast(String msg) {
+        CustomToast.show(this, msg, true);
+    }
+
+    /**
+     * Colorea en amarillo texto e ícono de los botones superiores cuando:
+     * - Favorito está activo
+     * - Pausa está activa
+     * - PiP está activo
+     * - Sleep tiene un valor diferente de 0
+     * - Brillo es diferente de 100%
+     * - Calidad seleccionada en el reproductor es diferente de la configuración global
+     * - CC está activo
+     */
+    private void styleTopButtonHighlight(Button btn, boolean highlight) {
+        if (btn == null) return;
+        ColorStateList csl = highlight ? ACTIVE_YELLOW_COLORS : DEFAULT_BTN_TEXT_COLORS;
+        btn.setTextColor(csl);
+        btn.setCompoundDrawableTintList(csl);
+    }
+
+    private void updateTopBarHighlightColors() {
+        boolean isFav = list != null && index >= 0 && index < list.size() && favs.contains(list.get(index).url);
+        if (favBtn != null) {
+            favBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_star_white, 0, 0, 0);
+            styleTopButtonHighlight(favBtn, isFav);
+        }
+        styleTopButtonHighlight(pauseBtn, isPaused);
+        styleTopButtonHighlight(pipBtn, Channel.pipChannel != null);
+        styleTopButtonHighlight(sleepBtn, globalSleepMinutes > 0 && globalSleepEndElapsedMs > SystemClock.elapsedRealtime());
+        styleTopButtonHighlight(brightnessBtn, BRIGHTNESS_LEVELS[brightnessIdx] != 100);
+        styleTopButtonHighlight(audioLangBtn, selectedAudioTrackIndex >= 0);
+
+        if (ccBtn != null) {
+            boolean hasRealCc = !ccTracks.isEmpty();
+            if (!hasRealCc) {
+                ccBtn.setTextColor(DISABLED_GRAY_COLORS);
+                ccBtn.setCompoundDrawableTintList(DISABLED_GRAY_COLORS);
+                ccBtn.setAlpha(0.65f);
+            } else {
+                ccBtn.setAlpha(1.0f);
+                styleTopButtonHighlight(ccBtn, selectedCcTrackIndex >= 0);
+            }
+        }
+
+        int globalPrefQ = prefs != null ? prefs.getInt("pref_quality", 0) : 0;
+        boolean qualityDiffers = (sessionQualityHeight != Integer.MIN_VALUE && sessionQualityHeight != globalPrefQ);
+        styleTopButtonHighlight(qualityBtn, qualityDiffers);
+    }
+
+    private void updateQualityButtonDisplay() {
+        if (qualityBtn == null) return;
+        boolean isSd = (activeQualityHeight > 0 && activeQualityHeight < 720)
+                || (activeQualityLabel != null && (activeQualityLabel.contains("480")
+                    || activeQualityLabel.contains("360") || activeQualityLabel.contains("SD")));
+        qualityBtn.setCompoundDrawablesWithIntrinsicBounds(
+                isSd ? R.drawable.ic_sd : R.drawable.ic_hd, 0, 0, 0);
+        // El texto siempre es «Calidad»; lo que cambia es el ícono (HD / SD) según la transmisión
+        qualityBtn.setText(I18n.tr("quality_btn"));
+        updateTopBarHighlightColors();
+    }
+
+    /** Pinta el ícono con una sombra difuminada alrededor (sin desplazamiento) sobre un bitmap. */
+    private void applySoftShadow(ImageView target, int drawableRes) {
+        if (target == null) return;
+        try {
+            ViewGroup.LayoutParams lp = target.getLayoutParams();
+            int size = lp != null && lp.width > 0 ? lp.width : (int) (176 * getResources().getDisplayMetrics().density);
+            float blur = size * 0.09f;
+            Drawable dr = getDrawable(drawableRes);
+            if (dr == null) return;
+            Bitmap icon = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas ic = new Canvas(icon);
+            int inset = Math.round(blur * 1.4f);
+            dr.setBounds(inset, inset, size - inset, size - inset);
+            dr.draw(ic);
+
+            Paint blurPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            blurPaint.setMaskFilter(new BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL));
+            int[] offset = new int[2];
+            Bitmap shadowAlpha = icon.extractAlpha(blurPaint, offset);
+
+            Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas oc = new Canvas(out);
+            Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            shadowPaint.setColor(0xCC000000);
+            oc.drawBitmap(shadowAlpha, offset[0], offset[1], shadowPaint);
+            oc.drawBitmap(icon, 0, 0, null);
+            shadowAlpha.recycle();
+            icon.recycle();
+            target.setImageBitmap(out);
+        } catch (Throwable ignored) { }
+    }
+
+    private void setupSideCloseHint() {
+        if (sideCloseHint == null) return;
+        sideCloseHint.setText(I18n.tr("side_close_hint_text"));
+        float d = getResources().getDisplayMetrics().density;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xF2161B24);
+        bg.setStroke(Math.max(1, (int) (1.5f * d)), 0xFF00B4F5);
+        sideCloseHint.setBackground(bg);
+        ViewGroup.LayoutParams raw = sideCloseHint.getLayoutParams();
+        if (raw instanceof FrameLayout.LayoutParams && sidePanel != null) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+            ViewGroup.LayoutParams sp = sidePanel.getLayoutParams();
+            int panelW = sp != null && sp.width > 0 ? sp.width : getResources().getDimensionPixelSize(R.dimen.side_panel_w);
+            lp.setMarginStart(panelW + (int) (14 * d));
+            sideCloseHint.setLayoutParams(lp);
+        }
+    }
+
+    private void setupBigPlayButton() {
+        applySoftShadow(bigPlayIcon, R.drawable.ic_big_play);
+        applySoftShadow(musicIcon, R.drawable.ic_music);
+        if (bigPlayBtn == null) return;
+        bigPlayBtn.setOnClickListener(v -> {
+            if (isPaused) togglePause();
+        });
+        bigPlayBtn.setOnFocusChangeListener((v, hasFocus) -> {
+            if (bigPlayIcon != null) {
+                bigPlayIcon.setScaleX(hasFocus ? 1.12f : 1.0f);
+                bigPlayIcon.setScaleY(hasFocus ? 1.12f : 1.0f);
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- PiP in Video (right-bottom, fluid TextureView, muted)
 
     private void setupPipView() {
-        if (pipBox == null || pipVideo == null) return;
+        if (pipBox == null || pipVideoContainer == null) return;
         pipBox.setOnFocusChangeListener((v, hasFocus) -> {
             if (pipHint != null) {
                 pipHint.setText(I18n.tr("pip_hint_video"));
@@ -423,23 +631,68 @@ public class PlayerActivity extends Activity {
             }
             return false;
         });
+    }
 
-        pipVideo.setOnPreparedListener(mp -> {
-            try {
-                // Sin audio cuando se está reproduciendo otro canal en pantalla completa
-                mp.setVolume(0.0f, 0.0f);
-            } catch (Throwable ignored) { }
-        });
-        pipVideo.setOnErrorListener((mp, what, extra) -> true);
+    /**
+     * Si hay PiP y la interfaz (OSD) está visible, sube el contenedor del PiP para que no quede detrás
+     * ni tape la barra inferior. Si hay PiP y CC, desplaza el CC para que nunca quede detrás del PiP.
+     */
+    private void updatePipAndCcPositions() {
+        float d = getResources().getDisplayMetrics().density;
+        boolean osdVisible = osd != null && osd.getVisibility() == View.VISIBLE;
+        boolean pipVisible = pipBox != null && pipBox.getVisibility() == View.VISIBLE;
+
+        if (bottomRightHud != null) {
+            int baseBottom = getResources().getDimensionPixelSize(R.dimen.osd_pad_v);
+            // El PiP tiene su espacio reservado: no se desplaza aunque la interfaz esté visible
+            int lift = 0;
+            ViewGroup.LayoutParams rawLp = bottomRightHud.getLayoutParams();
+            if (rawLp instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) rawLp;
+                int targetBottom = baseBottom + lift;
+                if (flp.bottomMargin != targetBottom) {
+                    flp.bottomMargin = targetBottom;
+                    bottomRightHud.setLayoutParams(flp);
+                }
+            }
+        }
+
+        if (ccSubtitleView != null) {
+            ViewGroup.LayoutParams rawCcLp = ccSubtitleView.getLayoutParams();
+            if (rawCcLp instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams clp = (FrameLayout.LayoutParams) rawCcLp;
+                int pipW = getResources().getDimensionPixelSize(R.dimen.pip_w);
+                int pipH = getResources().getDimensionPixelSize(R.dimen.pip_h);
+                int padH = getResources().getDimensionPixelSize(R.dimen.osd_pad_h);
+                int padV = getResources().getDimensionPixelSize(R.dimen.osd_pad_v);
+                int endMargin = pipVisible ? (pipW + padH + (int) (16 * d)) : (int) (48 * d);
+                int bottomMargin;
+                if (osdVisible) {
+                    bottomMargin = padV + getResources().getDimensionPixelSize(R.dimen.osd_logo_h) + (int) (18 * d);
+                } else if (pipVisible) {
+                    bottomMargin = Math.max((int) (40 * d), padV + (int) (12 * d));
+                } else {
+                    bottomMargin = (int) (40 * d);
+                }
+                if (clp.getMarginEnd() != endMargin || clp.bottomMargin != bottomMargin) {
+                    clp.setMarginEnd(endMargin);
+                    clp.bottomMargin = bottomMargin;
+                    ccSubtitleView.setLayoutParams(clp);
+                }
+            }
+        }
     }
 
     private void updatePipOverlay() {
-        if (pipBox == null || pipVideo == null || list == null || list.isEmpty()) return;
+        if (pipBox == null || pipVideoContainer == null || list == null || list.isEmpty()) return;
         Channel pip = Channel.pipChannel;
-        Channel current = list.get(index);
-        if (pip == null || pip.url.equals(current.url)) {
-            pipVideo.stopPlayback();
+        Channel current = (index >= 0 && index < list.size()) ? list.get(index) : null;
+        updateTopBarHighlightColors();
+        // Si no hay PiP o el PiP es el mismo canal que ya está en pantalla principal, ocultamos el recuadro en el reproductor
+        if (pip == null || (current != null && pip.url.equals(current.url))) {
+            PipController.detachFromContainer(pipVideoContainer);
             pipBox.setVisibility(View.GONE);
+            updatePipAndCcPositions();
             return;
         }
         if (pipTitle != null) pipTitle.setText(pip.name);
@@ -448,21 +701,62 @@ public class PlayerActivity extends Activity {
             pipHint.setVisibility(pipBox.hasFocus() ? View.VISIBLE : View.GONE);
         }
         pipBox.setVisibility(View.VISIBLE);
-        pipVideo.stopPlayback();
-        pipVideo.setVideoURI(Uri.parse(pip.url), pip.headers());
-        pipVideo.start();
+        updatePipAndCcPositions();
+        // En el reproductor de vídeo, el PiP se mantiene silenciado (muted = true) sin desconectar el MediaPlayer
+        PipController.attach(this, pipVideoContainer, pip, true);
     }
 
-    private void sendCurrentToPipAndExit() {
+    /**
+     * Al presionar el botón PiP en el reproductor:
+     * - Si ya hay un PiP activo debajo viendo otra transmisión, cierra el PiP y mantiene la transmisión actual.
+     * - Si no hay PiP activo, manda la transmisión actual a PiP y regresa al menú.
+     */
+    private void openPipAndReturnToMenu() {
         if (list == null || index < 0 || index >= list.size()) return;
-        Channel.pipChannel = list.get(index);
+        Channel current = list.get(index);
+        Channel oldPip = Channel.pipChannel;
+        if (oldPip != null && !oldPip.url.equals(current.url)) {
+            Channel.pipChannel = null;
+            if (pipVideoContainer != null) PipController.detachFromContainer(pipVideoContainer);
+            PipController.stopAndRelease();
+            if (pipBox != null) {
+                pipBox.clearFocus();
+                pipBox.setVisibility(View.GONE);
+            }
+            updatePipAndCcPositions();
+            updateTopBarHighlightColors();
+            rescheduleOsdHide();
+            return;
+        }
+        userLeavingWithAutoPip = true;
+        Channel.pipChannel = current;
         finish();
+    }
+
+    private void exitToMenuWithAutoPip() {
+        if (!failed && list != null && index >= 0 && index < list.size()) {
+            boolean autoPip = prefs == null || prefs.getBoolean("auto_pip", true);
+            if (autoPip && Channel.pipChannel == null) {
+                Channel.pipChannel = list.get(index);
+            }
+        }
+        userLeavingWithAutoPip = true;
+        finish();
+    }
+
+    @Override
+    public void onBackPressed() {
+        exitToMenuWithAutoPip();
     }
 
     private void swapPipWithMain() {
         Channel pip = Channel.pipChannel;
         if (pip == null || list == null || list.isEmpty()) return;
         Channel current = list.get(index);
+        if (pip.url.equals(current.url)) {
+            rescheduleOsdHide();
+            return;
+        }
         Channel.pipChannel = current;
 
         int newIdx = -1;
@@ -474,23 +768,180 @@ public class PlayerActivity extends Activity {
         }
         if (newIdx < 0) {
             list.add(pip);
-            rebuildSideLabels();
+            if (sideAdapter != null) sideAdapter.notifyDataSetChanged();
             newIdx = list.size() - 1;
         }
         index = newIdx;
+        boolean keepPipFocused = pipBox != null && pipBox.hasFocus();
         play();
+        if (keepPipFocused && pipBox != null && pipBox.getVisibility() == View.VISIBLE) {
+            pipBox.requestFocus();
+            pipBox.post(pipBox::requestFocus);
+        }
     }
 
     private void closePip() {
+        pipDismissCooldownUntil = SystemClock.elapsedRealtime() + PIP_CLOSE_COOLDOWN_MS;
         Channel.pipChannel = null;
-        if (pipVideo != null) pipVideo.stopPlayback();
+        PipController.stopAndRelease();
         if (pipBox != null) {
-            boolean hadFocus = pipBox.hasFocus();
+            pipBox.clearFocus();
             pipBox.setVisibility(View.GONE);
-            if (hadFocus && osd != null && osd.getVisibility() == View.VISIBLE && backBtn != null) {
-                backBtn.requestFocus();
+        }
+        updatePipAndCcPositions();
+        updateTopBarHighlightColors();
+        // Damos un respiro tras cerrar el PiP con OK sostenido para que el reproductor no parpadee mostrando/ocultando el OSD
+        ui.removeCallbacks(hideOsd);
+        setOsdVisible(false);
+    }
+
+    // ---------------------------------------------------------------- Audio Language & Subtitles / Closed Captions (CC)
+
+    private void discoverTracks(MediaPlayer mp) {
+        audioTracks.clear();
+        ccTracks.clear();
+        if (mp != null) {
+            try {
+                MediaPlayer.TrackInfo[] tracks = mp.getTrackInfo();
+                if (tracks != null) {
+                    int audioNum = 1;
+                    int ccNum = 1;
+                    for (int i = 0; i < tracks.length; i++) {
+                        MediaPlayer.TrackInfo t = tracks[i];
+                        if (t == null) continue;
+                        int type = t.getTrackType();
+                        String lang = "";
+                        try { lang = t.getLanguage(); } catch (Throwable ignored) { }
+                        if (lang != null) lang = lang.trim();
+                        boolean hasLangCode = lang != null && !lang.isEmpty() && !"und".equalsIgnoreCase(lang);
+
+                        if (type == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) {
+                            String lbl = hasLangCode
+                                    ? formatLanguageDisplay(lang)
+                                    : (I18n.tr("audio_lang_btn") + " " + audioNum);
+                            audioTracks.add(new MediaTrackItem(i, lbl));
+                            audioNum++;
+                        } else if (type == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT
+                                || type == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE
+                                || type == 4) {
+                            String lbl = hasLangCode
+                                    ? formatLanguageDisplay(lang)
+                                    : (I18n.tr("cc_track") + ccNum);
+                            ccTracks.add(new MediaTrackItem(i, lbl));
+                            ccNum++;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+
+        // Si la configuración global tiene CC activado por defecto y el canal tiene pistas reales de subtítulos
+        if (!ccDefaultAppliedForChannel && !ccTracks.isEmpty()) {
+            ccDefaultAppliedForChannel = true;
+            if (prefs != null && prefs.getBoolean("cc_default_on", false)) {
+                MediaTrackItem firstCc = ccTracks.get(0);
+                selectedCcTrackIndex = firstCc.trackIndex;
+                try {
+                    if (mp != null) mp.selectTrack(firstCc.trackIndex);
+                } catch (Throwable ignored) { }
             }
         }
+
+        updateAudioAndCcButtons();
+    }
+
+    private static String formatLanguageDisplay(String code) {
+        if (code == null || code.trim().isEmpty()) return "";
+        String clean = code.trim();
+        try {
+            Locale loc = new Locale(clean);
+            String disp = loc.getDisplayLanguage(new Locale(I18n.currentLang()));
+            if (disp != null && !disp.isEmpty() && !disp.equalsIgnoreCase(clean)) {
+                return Character.toUpperCase(disp.charAt(0)) + disp.substring(1) + " (" + clean.toUpperCase(Locale.ROOT) + ")";
+            }
+        } catch (Throwable ignored) { }
+        return clean.toUpperCase(Locale.ROOT);
+    }
+
+    private void updateAudioAndCcButtons() {
+        boolean hasAudioChoice = audioTracks.size() > 1;
+        if (audioLangBtn != null) {
+            audioLangBtn.setVisibility(hasAudioChoice ? View.VISIBLE : View.GONE);
+        }
+        if (ccBtn != null) {
+            ccBtn.setVisibility(View.VISIBLE);
+        }
+        if (brightnessBtn != null) {
+            brightnessBtn.setNextFocusRightId(hasAudioChoice ? R.id.btn_audio_lang : R.id.btn_cc);
+        }
+        if (audioLangBtn != null) {
+            audioLangBtn.setNextFocusLeftId(R.id.btn_brightness);
+            audioLangBtn.setNextFocusRightId(R.id.btn_cc);
+        }
+        if (ccBtn != null) {
+            ccBtn.setNextFocusLeftId(hasAudioChoice ? R.id.btn_audio_lang : R.id.btn_brightness);
+            ccBtn.setNextFocusRightId(R.id.btn_quality);
+        }
+        if (qualityBtn != null) {
+            qualityBtn.setNextFocusLeftId(R.id.btn_cc);
+        }
+        updateTopBarHighlightColors();
+    }
+
+    private void showAudioLangDialog() {
+        if (audioTracks.size() <= 1) return;
+        String[] labels = new String[audioTracks.size()];
+        int checked = 0;
+        for (int i = 0; i < audioTracks.size(); i++) {
+            MediaTrackItem t = audioTracks.get(i);
+            labels[i] = t.label;
+            if (t.trackIndex == selectedAudioTrackIndex) {
+                checked = i;
+            }
+        }
+        Modals.select(this, I18n.tr("audio_lang_title"), labels, checked, which -> {
+                    if (which >= 0 && which < audioTracks.size()) {
+                        MediaTrackItem chosen = audioTracks.get(which);
+                        selectedAudioTrackIndex = chosen.trackIndex;
+                        try {
+                            if (activePlayer != null) activePlayer.selectTrack(chosen.trackIndex);
+                        } catch (Throwable ignored) { }
+                        updateTopBarHighlightColors();
+                        rescheduleOsdHide();
+                    }
+                });
+    }
+
+    /** CC como toggle: alterna entre apagado y la última pista usada (o la primera disponible). */
+    private void onCcButtonClicked() {
+        if (ccTracks.isEmpty()) {
+            toast(I18n.tr("cc_unavailable"));
+            rescheduleOsdHide();
+            return;
+        }
+        try {
+            if (selectedCcTrackIndex >= 0) {
+                if (activePlayer != null) activePlayer.deselectTrack(selectedCcTrackIndex);
+                lastCcTrackIndex = selectedCcTrackIndex;
+                selectedCcTrackIndex = -1;
+                if (ccSubtitleView != null) {
+                    ccSubtitleView.setText("");
+                    ccSubtitleView.setVisibility(View.GONE);
+                }
+                toast(I18n.tr("cc_off_toast"));
+            } else {
+                MediaTrackItem chosen = ccTracks.get(0);
+                for (MediaTrackItem t : ccTracks) {
+                    if (t.trackIndex == lastCcTrackIndex) { chosen = t; break; }
+                }
+                selectedCcTrackIndex = chosen.trackIndex;
+                if (activePlayer != null) activePlayer.selectTrack(chosen.trackIndex);
+                toast(I18n.tr("cc_on_toast") + (ccTracks.size() > 1 ? " · " + chosen.label : ""));
+            }
+        } catch (Throwable ignored) { }
+        updateAudioAndCcButtons();
+        updateOsdInfo();
+        rescheduleOsdHide();
     }
 
     private void checkStreamTracks(MediaPlayer mp, Channel c) {
@@ -541,13 +992,10 @@ public class PlayerActivity extends Activity {
             boolean definitelyVideoOnly = hasVideo && totalTracks > 0 && !hasAudioTrack && !hasUnknownTrack && !hlsVariantHasAudio;
 
             if (definitelyAudioOnly) {
-                if (c.isMusic()) {
-                    activeQualityLabel = I18n.tr("audio_only_label");
-                    if (musicIcon != null) musicIcon.setVisibility(View.VISIBLE);
-                    updateOsdInfo();
-                } else {
-                    showPartialStreamModal(true);
-                }
+                activeQualityLabel = I18n.tr("audio_only_label");
+                if (musicIcon != null) musicIcon.setVisibility(View.VISIBLE);
+                updateOsdInfo();
+                if (!c.isMusic()) showPartialStreamModal(true);
             } else if (definitelyVideoOnly && !c.isMusic()) {
                 showPartialStreamModal(false);
             }
@@ -563,83 +1011,39 @@ public class PlayerActivity extends Activity {
         }
     }
 
-    private void showPartialStreamModal(boolean audioOnly) {
+    private void showPartialStreamModal(final boolean audioOnly) {
         if (isFinishing()) return;
         dismissPartialStreamModal();
 
-        float d = getResources().getDisplayMetrics().density;
-        int pad = (int) (22 * d);
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackgroundColor(0xFF161B24);
-        box.setPadding(pad, pad, pad, pad);
-
+        Modals.Frame frame = Modals.frame(this,
+                I18n.tr(audioOnly ? "audio_only_label" : "video_only_title"));
         TextView msg = new TextView(this);
         msg.setText(I18n.tr(audioOnly ? "partial_audio_modal" : "partial_video_modal"));
-        msg.setTextColor(0xFFFFFFFF);
-        msg.setTextSize(16);
+        msg.setTextColor(0xFFD5DBE6);
+        msg.setTextSize(15);
         msg.setLineSpacing(4f, 1f);
-        box.addView(msg);
+        frame.body.addView(msg);
 
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = (int) (18 * d);
-        btnRow.setLayoutParams(rlp);
-
-        Button playerBtn = new Button(this);
-        playerBtn.setText(I18n.tr("player_btn"));
-        playerBtn.setAllCaps(false);
-        playerBtn.setTextSize(14);
-        playerBtn.setTextColor(DEFAULT_BTN_TEXT_COLORS);
-        playerBtn.setBackgroundResource(R.drawable.btn_bg);
-        int bPadH = (int) (16 * d);
-        int bPadV = (int) (8 * d);
-        playerBtn.setPadding(bPadH, bPadV, bPadH, bPadV);
-        playerBtn.setFocusable(true);
-
-        Button okBtn = new Button(this);
-        okBtn.setText(I18n.tr("ok_btn"));
-        okBtn.setAllCaps(false);
-        okBtn.setTextSize(14);
-        okBtn.setTextColor(DEFAULT_BTN_TEXT_COLORS);
-        okBtn.setBackgroundResource(R.drawable.btn_bg);
-        okBtn.setPadding(bPadH, bPadV, bPadH, bPadV);
-        okBtn.setFocusable(true);
-        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        okLp.setMarginStart((int) (10 * d));
-        okBtn.setLayoutParams(okLp);
-
-        btnRow.addView(playerBtn);
-        btnRow.addView(okBtn);
-        box.addView(btnRow);
-
-        Fonts.apply(this, box);
-
-        partialStreamDialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setView(box)
-                .setCancelable(true)
-                .create();
-
+        // Acción alternativa a la izquierda; «Entendido» a la derecha y con el foco
+        Button playerBtn = frame.addStart(I18n.tr("player_btn"));
+        final Button okBtn = frame.addEnd(I18n.tr("ok_btn"));
         playerBtn.setOnClickListener(v -> {
             dismissPartialStreamModal();
             openExternal();
         });
-        okBtn.setOnClickListener(v -> dismissPartialStreamModal());
-
-        partialStreamDialog.show();
+        okBtn.setOnClickListener(v -> {
+            dismissPartialStreamModal();
+            if (audioOnly) {
+                // Aviso persistente por si el usuario no lo leyó: se quita al cambiar de canal
+                CustomToast.showPersistent(this, I18n.tr("audio_only_persist"));
+            }
+        });
+        frame.widthPx = Modals.widthFor(this, 520);
+        partialStreamDialog = frame.show();
         okBtn.requestFocus();
         okBtn.post(okBtn::requestFocus);
     }
 
-    /**
-     * Desplaza el selector por los botones superiores (con D-pad izquierda/derecha o gestos laterales)
-     * sin cerrar nunca el visor OSD.
-     */
     private void moveTopButtonFocus(int delta) {
         if (osd.getVisibility() != View.VISIBLE) {
             showOsd(true, true);
@@ -647,47 +1051,61 @@ public class PlayerActivity extends Activity {
         }
         rescheduleOsdHide();
         if (navButtons == null || navButtons.length == 0) return;
+        List<Button> visibleBtns = new ArrayList<>();
+        for (Button b : navButtons) {
+            if (b != null && b.getVisibility() == View.VISIBLE) visibleBtns.add(b);
+        }
+        if (visibleBtns.isEmpty()) return;
         int cur = -1;
-        for (int i = 0; i < navButtons.length; i++) {
-            if (navButtons[i] != null && navButtons[i].hasFocus()) {
+        for (int i = 0; i < visibleBtns.size(); i++) {
+            if (visibleBtns.get(i).hasFocus()) {
                 cur = i;
                 break;
             }
         }
         int next;
         if (cur < 0) {
-            next = delta >= 0 ? 0 : navButtons.length - 1;
+            next = delta >= 0 ? 0 : visibleBtns.size() - 1;
         } else {
-            next = Math.max(0, Math.min(navButtons.length - 1, cur + delta));
+            next = Math.max(0, Math.min(visibleBtns.size() - 1, cur + delta));
         }
-        Button target = navButtons[next];
+        Button target = visibleBtns.get(next);
         if (target != null) {
             target.requestFocusFromTouch();
             target.requestFocus();
         }
     }
 
-    private void rebuildSideLabels() {
-        sideLabels.clear();
-        for (int i = 0; i < list.size(); i++) {
-            Channel c = list.get(i);
-            String star = favs.contains(c.url) ? "★ " : "";
-            sideLabels.add(num(i) + "   " + star + c.name);
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (!userLeavingWithAutoPip && !failed && list != null && index >= 0 && index < list.size()) {
+            boolean autoPip = prefs == null || prefs.getBoolean("auto_pip", true);
+            if (autoPip && Channel.pipChannel == null) {
+                Channel.pipChannel = list.get(index);
+            }
         }
-        if (sideAdapter != null) sideAdapter.notifyDataSetChanged();
     }
 
     @Override protected void onStart() {
         super.onStart();
+        userLeavingWithAutoPip = false;
         StreamChecker.paused = true;
+        resumeGlobalSleepTimerIfActive();
         if (list != null && !sleepCompleted) play();
     }
 
     @Override protected void onStop() {
         super.onStop();
         dismissPartialStreamModal();
+        CustomToast.dismissPersistent();
         stop();
-        if (pipVideo != null) pipVideo.stopPlayback();
+        if (pipVideoContainer != null) {
+            PipController.detachFromContainer(pipVideoContainer);
+        }
+        if (Channel.pipChannel != null) {
+            // Al volver al menú principal, reactivamos el audio del PiP sin cortar la reproducción
+            PipController.setMuted(false);
+        }
         StreamChecker.paused = false;
     }
 
@@ -699,7 +1117,7 @@ public class PlayerActivity extends Activity {
 
     private static String num(int i) { return String.format(Locale.ROOT, "%03d", i + 1); }
 
-    private boolean isSideOpen() { return side != null && side.getVisibility() == View.VISIBLE; }
+    private boolean isSideOpen() { return sidePanel != null && sidePanel.getVisibility() == View.VISIBLE; }
 
     private boolean isTopBarFocused() {
         if (topControls == null || topControls.getVisibility() != View.VISIBLE) return false;
@@ -716,10 +1134,11 @@ public class PlayerActivity extends Activity {
         int v = visible ? View.VISIBLE : View.GONE;
         osd.setVisibility(v);
         if (topControls != null) topControls.setVisibility(v);
+        if (osdClockBox != null) osdClockBox.setVisibility(v);
         if (osdClock != null) osdClock.setVisibility(v);
-        if (sleepBadge != null) {
-            sleepBadge.setVisibility(visible && sleepEndElapsedMs > 0L && !sleepCompleted ? View.VISIBLE : View.GONE);
-        }
+        // Sin indicador de sleep bajo el reloj: el botón Sleep ya muestra los minutos restantes
+        if (sleepBadge != null) sleepBadge.setVisibility(View.GONE);
+        updatePipAndCcPositions();
     }
 
     private void play() {
@@ -728,7 +1147,21 @@ public class PlayerActivity extends Activity {
         failed = false;
         isPaused = false;
         videoRendered = false;
+        // Calidad solo persiste durante la visita al canal actual
+        sessionQualityHeight = Integer.MIN_VALUE;
+        audioTracks.clear();
+        selectedAudioTrackIndex = -1;
+        ccTracks.clear();
+        selectedCcTrackIndex = -1;
+        ccDefaultAppliedForChannel = false;
+        if (ccSubtitleView != null) {
+            ccSubtitleView.setText("");
+            ccSubtitleView.setVisibility(View.GONE);
+        }
+        lastCcTrackIndex = -1;
+        updateAudioAndCcButtons();
         dismissPartialStreamModal();
+        CustomToast.dismissPersistent();
         if (musicIcon != null) {
             musicIcon.setVisibility(c.isMusic() ? View.VISIBLE : View.GONE);
         }
@@ -736,7 +1169,9 @@ public class PlayerActivity extends Activity {
         activePlayer = null;
         variants.clear();
         currentVariant = -1;
-        activeQualityLabel = c.quality;
+        activeQualityLabel = Hls.normalizeChannelQualityLabel(c.quality);
+        activeQualityHeight = (activeQualityLabel != null && (activeQualityLabel.contains("480") || activeQualityLabel.contains("360") || activeQualityLabel.contains("SD"))) ? 480 : 720;
+        updateQualityButtonDisplay();
         error.setVisibility(View.GONE);
         progress.show();
         video.stopPlayback();
@@ -745,18 +1180,21 @@ public class PlayerActivity extends Activity {
         prefs.edit().putString("last", c.url).apply();
         updateFavButton();
         updatePipOverlay();
+        updateTopBarHighlightColors();
         showOsd(true, false);
 
-        final int prefHeight = prefs.getInt("pref_quality", 1080);
+        final int prefHeight = prefs.getInt("pref_quality", 0);
         new Thread(() -> {
             final List<Hls.Variant> vars = Hls.fetchVariants(c);
             ui.post(() -> {
                 if (token != playToken || isFinishing()) return;
                 variants = vars;
+                discoverTracks(activePlayer);
                 if (vars.size() == 1 && vars.get(0).audioOnly) {
                     if (c.isMusic()) {
                         activeQualityLabel = I18n.tr("audio_only_label");
                         if (musicIcon != null) musicIcon.setVisibility(View.VISIBLE);
+                        updateQualityButtonDisplay();
                         updateOsdInfo();
                     }
                 }
@@ -766,11 +1204,11 @@ public class PlayerActivity extends Activity {
                         currentVariant = pick.index;
                         Hls.Variant v = vars.get(pick.index);
                         activeQualityLabel = v.label;
+                        if (v.height > 0) activeQualityHeight = v.height;
+                        updateQualityButtonDisplay();
                         updateOsdInfo();
                         if (!pick.exactMatch && vars.size() > 1 && v.height > 0) {
-                            Toast.makeText(this,
-                                    prefHeight + I18n.tr("q_fallback_res") + v.height + "p",
-                                    Toast.LENGTH_SHORT).show();
+                            toast(Hls.standardQualityLabel(prefHeight, 0L, false) + I18n.tr("q_fallback_res") + v.label);
                         }
                         startUri(v.url, c);
                         return;
@@ -805,6 +1243,13 @@ public class PlayerActivity extends Activity {
             } catch (Throwable t) {
                 isPaused = true;
             }
+            updatePauseButton();
+            updateOsdInfo();
+            showOsd(false, false);
+            if (bigPlayBtn != null) {
+                bigPlayBtn.requestFocus();
+                bigPlayBtn.post(bigPlayBtn::requestFocus);
+            }
         } else {
             isPaused = false;
             try {
@@ -817,17 +1262,22 @@ public class PlayerActivity extends Activity {
             } catch (Throwable t) {
                 startUri(currentStreamUrl.isEmpty() ? c.url : currentStreamUrl, c);
             }
+            updatePauseButton();
+            updateOsdInfo();
+            rescheduleOsdHide();
         }
-        updatePauseButton();
-        updateOsdInfo();
-        rescheduleOsdHide();
     }
 
     private void updatePauseButton() {
-        if (pauseBtn == null) return;
-        pauseBtn.setText(I18n.tr(isPaused ? "resume_btn" : "pause_btn"));
-        pauseBtn.setCompoundDrawablesWithIntrinsicBounds(
-                isPaused ? R.drawable.ic_play : R.drawable.ic_pause, 0, 0, 0);
+        if (pauseBtn != null) {
+            pauseBtn.setText(I18n.tr(isPaused ? "resume_btn" : "pause_btn"));
+            pauseBtn.setCompoundDrawablesWithIntrinsicBounds(
+                    isPaused ? R.drawable.ic_play : R.drawable.ic_pause, 0, 0, 0);
+        }
+        if (bigPlayBtn != null) {
+            bigPlayBtn.setVisibility(isPaused && !failed ? View.VISIBLE : View.GONE);
+        }
+        updateTopBarHighlightColors();
     }
 
     private void stop() {
@@ -835,6 +1285,7 @@ public class PlayerActivity extends Activity {
         activePlayer = null;
         isPaused = false;
         videoRendered = false;
+        updatePauseButton();
         ui.removeCallbacks(timeout);
         if (video != null) video.stopPlayback();
     }
@@ -847,6 +1298,8 @@ public class PlayerActivity extends Activity {
     private void showError(String msg) {
         ui.removeCallbacks(timeout);
         failed = true;
+        isPaused = false;
+        updatePauseButton();
         dismissPartialStreamModal();
         if (musicIcon != null) musicIcon.setVisibility(View.GONE);
         StreamChecker.get(this).mark(list.get(index).url, false);
@@ -859,30 +1312,27 @@ public class PlayerActivity extends Activity {
 
     private void updateFavButton() {
         if (favBtn == null || list == null || index < 0 || index >= list.size()) return;
-        boolean isFav = favs.contains(list.get(index).url);
         favBtn.setText(I18n.tr("fav_btn"));
-        favBtn.setCompoundDrawablesWithIntrinsicBounds(
-                isFav ? R.drawable.ic_star : R.drawable.ic_star_white, 0, 0, 0);
-        favBtn.setTextColor(isFav ? FAV_ACTIVE_TEXT_COLORS : DEFAULT_BTN_TEXT_COLORS);
+        updateTopBarHighlightColors();
     }
 
     private void toggleCurrentFav() {
         if (list == null || index < 0 || index >= list.size()) return;
         Channel c = list.get(index);
         if (favs.remove(c.url)) {
-            Toast.makeText(this, I18n.tr("fav_removed") + c.name, Toast.LENGTH_SHORT).show();
+            toast(I18n.tr("fav_removed") + c.name);
         } else {
             favs.add(c.url);
-            Toast.makeText(this, I18n.tr("fav_added") + c.name, Toast.LENGTH_SHORT).show();
+            toast(I18n.tr("fav_added") + c.name);
         }
         prefs.edit().putStringSet("favs", new HashSet<>(favs)).apply();
         updateFavButton();
         updateOsdInfo();
-        rebuildSideLabels();
+        if (sideAdapter != null) sideAdapter.notifyDataSetChanged();
         rescheduleOsdHide();
     }
 
-    // ---------------------------------------------------------------- internal brightness (0 - 25 - 50 - 100)
+    // ---------------------------------------------------------------- internal brightness (100 - 50 - 25 - 10 - 0, affects PiP too)
 
     private void cycleBrightness() {
         brightnessIdx = (brightnessIdx + 1) % BRIGHTNESS_LEVELS.length;
@@ -895,62 +1345,79 @@ public class PlayerActivity extends Activity {
     private void applyBrightnessLevel(boolean notify) {
         int pct = BRIGHTNESS_LEVELS[brightnessIdx];
         if (brightnessBtn != null) brightnessBtn.setText(pct + "%");
-        float overlayAlpha = (100 - pct) / 100.0f;
+        float effectiveBrightness = (pct / 100.0f) * currentVolumeFactor;
+        float overlayAlpha = Math.max(0f, Math.min(1f, 1.0f - effectiveBrightness));
         if (brightnessOverlay != null) brightnessOverlay.setAlpha(overlayAlpha);
+        // El brillo afecta también al PiP
+        if (pipBrightnessOverlay != null) pipBrightnessOverlay.setAlpha(overlayAlpha);
+        updateTopBarHighlightColors();
         if (notify) {
-            Toast.makeText(this, I18n.tr("brightness_word") + ": " + pct + "%", Toast.LENGTH_SHORT).show();
+            toast(I18n.tr("brightness_word") + ": " + pct + "%");
         }
     }
 
-    // ---------------------------------------------------------------- internal sleep timer
+    // ---------------------------------------------------------------- global & incrementable sleep timer
 
-    private void showSleepDialog() {
-        String minWord = I18n.tr(" minutes");
-        String[] labels = {
-            I18n.tr("sleep_off"),
-            "10" + minWord,
-            "30" + minWord,
-            "60" + minWord,
-            "90" + minWord,
-            "120" + minWord
-        };
-        int checked = 0;
-        for (int i = 0; i < SLEEP_OPTIONS_MIN.length; i++) {
-            if (SLEEP_OPTIONS_MIN[i] == sleepMinutes) { checked = i; break; }
+    private void resumeGlobalSleepTimerIfActive() {
+        ui.removeCallbacks(sleepTick);
+        if (globalSleepEndElapsedMs > 0L) {
+            long rem = globalSleepEndElapsedMs - SystemClock.elapsedRealtime();
+            if (rem > 0L) {
+                currentVolumeFactor = computeSleepVolumeFactor(rem);
+                applyPlayerVolume();
+                applyBrightnessLevel(false);
+                updateSleepBadge(rem);
+                updateTopBarHighlightColors();
+                ui.postDelayed(sleepTick, 1000L);
+                return;
+            } else {
+                globalSleepEndElapsedMs = 0L;
+                globalSleepMinutes = 0;
+            }
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle(I18n.tr("sleep_title"))
-                .setSingleChoiceItems(labels, checked, (d, which) -> {
-                    d.dismiss();
-                    setSleepTimer(SLEEP_OPTIONS_MIN[which]);
-                    rescheduleOsdHide();
-                })
-                .setNegativeButton(I18n.tr("close"), null)
-                .show();
+        currentVolumeFactor = 1.0f;
+        applyBrightnessLevel(false);
+        if (sleepBadge != null) sleepBadge.setVisibility(View.GONE);
+        if (sleepBtn != null) sleepBtn.setText(I18n.tr("sleep_btn"));
+        updateTopBarHighlightColors();
+    }
+
+    private void cycleSleepTimer() {
+        int curIdx = 0;
+        for (int i = 0; i < SLEEP_OPTIONS_MIN.length; i++) {
+            if (SLEEP_OPTIONS_MIN[i] == globalSleepMinutes) {
+                curIdx = i;
+                break;
+            }
+        }
+        int nextIdx = (curIdx + 1) % SLEEP_OPTIONS_MIN.length;
+        setSleepTimer(SLEEP_OPTIONS_MIN[nextIdx]);
+        rescheduleOsdHide();
     }
 
     private void setSleepTimer(int minutes) {
         ui.removeCallbacks(sleepTick);
-        sleepMinutes = minutes;
+        globalSleepMinutes = minutes;
         sleepCompleted = false;
         if (sleepBlackout != null) sleepBlackout.setVisibility(View.GONE);
         currentVolumeFactor = 1.0f;
         applyPlayerVolume();
+        applyBrightnessLevel(false);
 
         if (minutes <= 0) {
-            sleepEndElapsedMs = 0L;
+            globalSleepEndElapsedMs = 0L;
             if (sleepBadge != null) sleepBadge.setVisibility(View.GONE);
             if (sleepBtn != null) sleepBtn.setText(I18n.tr("sleep_btn"));
-            Toast.makeText(this, I18n.tr("sleep_off_toast"), Toast.LENGTH_SHORT).show();
+            updateTopBarHighlightColors();
+            toast(I18n.tr("sleep_off_toast"));
             return;
         }
-        sleepEndElapsedMs = SystemClock.elapsedRealtime() + minutes * 60_000L;
+        globalSleepEndElapsedMs = SystemClock.elapsedRealtime() + minutes * 60_000L;
         if (sleepBtn != null) sleepBtn.setText(minutes + " min");
         updateSleepBadge(minutes * 60_000L);
+        updateTopBarHighlightColors();
         ui.postDelayed(sleepTick, 1000L);
-        Toast.makeText(this,
-                I18n.tr("sleep_on_toast") + minutes + " min",
-                Toast.LENGTH_SHORT).show();
+        toast(I18n.tr("sleep_on_toast") + minutes + " min");
     }
 
     private void updateSleepBadge(long remainingMs) {
@@ -961,8 +1428,7 @@ public class PlayerActivity extends Activity {
         if (volPct < 100) text += " · Vol " + volPct + "%";
         sleepBadge.setText(text);
         if (sleepBtn != null) sleepBtn.setText(totalMin + " min");
-        boolean osdVisible = osd != null && osd.getVisibility() == View.VISIBLE;
-        sleepBadge.setVisibility(osdVisible ? View.VISIBLE : View.GONE);
+        sleepBadge.setVisibility(View.GONE);
     }
 
     private void applyPlayerVolume() {
@@ -975,18 +1441,19 @@ public class PlayerActivity extends Activity {
 
     private void triggerSleepStandby() {
         sleepCompleted = true;
-        sleepEndElapsedMs = 0L;
-        sleepMinutes = 0;
+        globalSleepEndElapsedMs = 0L;
+        globalSleepMinutes = 0;
         currentVolumeFactor = 0.0f;
         applyPlayerVolume();
         ui.removeCallbacks(sleepTick);
         ui.removeCallbacks(hideOsd);
         if (sleepBadge != null) sleepBadge.setVisibility(View.GONE);
         if (sleepBtn != null) sleepBtn.setText(I18n.tr("sleep_btn"));
+        updateTopBarHighlightColors();
         setOsdVisible(false);
-        if (isSideOpen()) side.setVisibility(View.GONE);
+        if (isSideOpen()) hideSide();
         stop();
-        if (pipVideo != null) pipVideo.stopPlayback();
+        PipController.stopAndRelease();
         if (sleepBlackout != null) {
             sleepBlackout.setVisibility(View.VISIBLE);
             sleepBlackout.requestFocus();
@@ -997,6 +1464,7 @@ public class PlayerActivity extends Activity {
         if (!sleepCompleted) return;
         sleepCompleted = false;
         currentVolumeFactor = 1.0f;
+        applyBrightnessLevel(false);
         if (sleepBlackout != null) sleepBlackout.setVisibility(View.GONE);
         play();
     }
@@ -1009,6 +1477,7 @@ public class PlayerActivity extends Activity {
         if (isPaused) info += "  ·  " + I18n.tr("paused_label");
         if (activeQualityLabel != null && !activeQualityLabel.isEmpty()) info += "  ·  " + activeQualityLabel;
         if (variants.size() > 1) info += "  (" + variants.size() + I18n.tr("qualities_word") + ")";
+        if (selectedCcTrackIndex >= 0) info += "  ·  CC";
         if (BRIGHTNESS_LEVELS[brightnessIdx] < 100) {
             info += "  ·  " + I18n.tr("brightness_word") + " " + BRIGHTNESS_LEVELS[brightnessIdx] + "%";
         }
@@ -1016,6 +1485,9 @@ public class PlayerActivity extends Activity {
     }
 
     private void showOsd(boolean autoHide, boolean focusBackBtn) {
+        if (SystemClock.elapsedRealtime() < pipDismissCooldownUntil) {
+            return;
+        }
         Channel c = list.get(index);
         osdNum.setText(num(index));
         osdName.setText(c.name);
@@ -1029,86 +1501,179 @@ public class PlayerActivity extends Activity {
             backBtn.post(backBtn::requestFocus);
         }
         ui.removeCallbacks(hideOsd);
-        if (autoHide) ui.postDelayed(hideOsd, OSD_MS);
+        if (autoHide && !isPaused) ui.postDelayed(hideOsd, OSD_MS);
     }
 
     private void rescheduleOsdHide() {
         if (osd != null && osd.getVisibility() == View.VISIBLE) {
             ui.removeCallbacks(hideOsd);
-            ui.postDelayed(hideOsd, OSD_MS);
+            if (!isPaused) ui.postDelayed(hideOsd, OSD_MS);
         }
     }
 
     private void showPlayerOptionsDialog() {
         Channel c = list.get(index);
         boolean isFav = favs.contains(c.url);
-        String sleepLabel = sleepMinutes > 0
-                ? I18n.tr("p_opt_sleep_active") + " (" + sleepMinutes + " min)"
+        String sleepLabel = globalSleepMinutes > 0
+                ? I18n.tr("p_opt_sleep_active") + " (" + globalSleepMinutes + " min)"
                 : I18n.tr("p_opt_sleep");
-        String[] actions = {
-            I18n.tr(isPaused ? "resume_btn" : "pause_btn"),
-            I18n.tr("pip_btn"),
-            I18n.tr("p_opt_quality") + " (" + (activeQualityLabel == null || activeQualityLabel.isEmpty() ? "Auto" : activeQualityLabel) + ")",
-            sleepLabel,
-            I18n.tr("p_opt_brightness") + " (" + BRIGHTNESS_LEVELS[brightnessIdx] + "%)",
-            isFav ? I18n.tr("p_opt_fav_remove") : I18n.tr("p_opt_fav_add")
-        };
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle(c.name)
-                .setItems(actions, (d, which) -> {
+        List<String> actionList = new ArrayList<>();
+        actionList.add(I18n.tr(isPaused ? "resume_btn" : "pause_btn"));
+        actionList.add(I18n.tr("pip_btn"));
+        actionList.add(I18n.tr("p_opt_quality") + " (" + (activeQualityLabel == null || activeQualityLabel.isEmpty() ? I18n.tr("opt_q_auto") : activeQualityLabel) + ")");
+        actionList.add(I18n.tr("cc_title"));
+        actionList.add(sleepLabel);
+        actionList.add(I18n.tr("p_opt_brightness") + " (" + BRIGHTNESS_LEVELS[brightnessIdx] + "%)");
+        actionList.add(isFav ? I18n.tr("p_opt_fav_remove") : I18n.tr("p_opt_fav_add"));
+
+        Modals.select(this, c.name, actionList, -1, which -> {
                     switch (which) {
                         case 0: togglePause(); break;
-                        case 1: sendCurrentToPipAndExit(); break;
+                        case 1: openPipAndReturnToMenu(); break;
                         case 2: showQualityDialog(); break;
-                        case 3: showSleepDialog(); break;
-                        case 4: cycleBrightness(); break;
-                        case 5: toggleCurrentFav(); break;
+                        case 3: onCcButtonClicked(); break;
+                        case 4: cycleSleepTimer(); break;
+                        case 5: cycleBrightness(); break;
+                        case 6: toggleCurrentFav(); break;
                     }
-                })
-                .setNegativeButton(I18n.tr("close"), null)
-                .show();
+                });
     }
 
+    /**
+     * Incrementa / cicla la calidad de vídeo durante la visita actual al canal.
+     * Quita el título del canal sobre calidad, usa ícono HD o SD según la resolución,
+     * y persiste solo durante la visita actual sin alterar la preferencia global.
+     */
     private void showQualityDialog() {
-        final Channel c = list.get(index);
-        final List<String> opts = new ArrayList<>();
-        opts.add(I18n.tr("sys_auto"));
+        final int[] stdHeights = { 0, 2160, 1440, 1080, 720, 480, 360 };
+        final String[] stdLabels = {
+            I18n.tr("opt_q_auto"),
+            I18n.tr("opt_q_2160"),
+            I18n.tr("opt_q_1440"),
+            I18n.tr("opt_q_1080"),
+            I18n.tr("opt_q_720"),
+            I18n.tr("opt_q_480"),
+            I18n.tr("opt_q_360")
+        };
+
+        final List<Integer> choiceHeights = new ArrayList<>();
+        final List<String> choiceLabels = new ArrayList<>();
+        choiceHeights.add(0);
+        choiceLabels.add(stdLabels[0]);
+
+        Set<Integer> availableBuckets = new HashSet<>();
+        boolean hasAudioOnly = false;
         for (Hls.Variant v : variants) {
-            opts.add(v.label);
+            if (v.audioOnly) {
+                hasAudioOnly = true;
+                continue;
+            }
+            int h = v.height > 0 ? v.height : Hls.estimateHeightFromBandwidth(v.bandwidth);
+            if (h >= 2160) availableBuckets.add(2160);
+            else if (h >= 1440) availableBuckets.add(1440);
+            else if (h >= 1080) availableBuckets.add(1080);
+            else if (h >= 720) availableBuckets.add(720);
+            else if (h >= 480) availableBuckets.add(480);
+            else if (h > 0) availableBuckets.add(360);
         }
-        int checked = currentVariant < 0 ? 0 : currentVariant + 1;
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle(I18n.tr("quality_title") + c.name)
-                .setSingleChoiceItems(opts.toArray(new String[0]), checked, (d, which) -> {
-                    d.dismiss();
-                    if (which == 0) {
-                        currentVariant = -1;
-                        prefs.edit().putInt("pref_quality", 0).apply();
-                        activeQualityLabel = "Auto";
-                        updateOsdInfo();
-                        progress.show();
-                        startUri(c.url, c);
-                    } else {
-                        int idx = which - 1;
-                        if (idx >= 0 && idx < variants.size()) {
-                            currentVariant = idx;
-                            Hls.Variant v = variants.get(idx);
-                            if (v.height > 0) prefs.edit().putInt("pref_quality", v.height).apply();
-                            activeQualityLabel = v.label;
-                            updateOsdInfo();
-                            progress.show();
-                            startUri(v.url, c);
-                        }
-                    }
+
+        boolean filterByAvailable = availableBuckets.size() > 1;
+        for (int i = 1; i < stdHeights.length; i++) {
+            if (!filterByAvailable || availableBuckets.contains(stdHeights[i])) {
+                choiceHeights.add(stdHeights[i]);
+                choiceLabels.add(stdLabels[i]);
+            }
+        }
+        if (hasAudioOnly) {
+            choiceHeights.add(-1);
+            choiceLabels.add(I18n.tr("audio_only_label"));
+        }
+
+        int activePref = sessionQualityHeight != Integer.MIN_VALUE
+                ? sessionQualityHeight
+                : prefs.getInt("pref_quality", 0);
+        int curIdx = 0;
+        if (activePref == -1 || (currentVariant >= 0 && currentVariant < variants.size() && variants.get(currentVariant).audioOnly)) {
+            curIdx = choiceHeights.indexOf(-1);
+            if (curIdx < 0) curIdx = 0;
+        } else {
+            for (int i = 0; i < choiceHeights.size(); i++) {
+                if (choiceHeights.get(i) == activePref) {
+                    curIdx = i;
+                    break;
+                }
+            }
+        }
+
+        final int current = curIdx;
+        Modals.select(this, I18n.tr("p_opt_quality"), choiceLabels, curIdx, pos -> {
+            if (pos == current || pos < 0 || pos >= choiceHeights.size()) {
+                rescheduleOsdHide();
+                return;
+            }
+            applyQualityChoice(choiceHeights.get(pos), choiceLabels.get(pos));
+        });
+    }
+
+    private void applyQualityChoice(int targetH, String targetLabel) {
+        final Channel c = list.get(index);
+        sessionQualityHeight = targetH;
+
+        if (targetH == 0) {
+            currentVariant = -1;
+            activeQualityLabel = I18n.tr("opt_q_auto");
+            activeQualityHeight = 720;
+            updateQualityButtonDisplay();
+            updateOsdInfo();
+            toast(I18n.tr("p_opt_quality") + ": " + activeQualityLabel);
+            progress.show();
+            startUri(c.url, c);
+        } else if (targetH == -1) {
+            for (int i = 0; i < variants.size(); i++) {
+                if (variants.get(i).audioOnly) {
+                    currentVariant = i;
+                    activeQualityLabel = I18n.tr("audio_only_label");
+                    activeQualityHeight = 360;
+                    updateQualityButtonDisplay();
+                    updateOsdInfo();
+                    toast(I18n.tr("p_opt_quality") + ": " + activeQualityLabel);
+                    progress.show();
+                    startUri(variants.get(i).url, c);
+                    break;
+                }
+            }
+        } else {
+            activeQualityHeight = targetH;
+            if (!variants.isEmpty()) {
+                Hls.PickResult pick = Hls.pickVariantWithFallback(variants, targetH);
+                if (pick.index >= 0) {
+                    currentVariant = pick.index;
+                    Hls.Variant v = variants.get(pick.index);
+                    activeQualityLabel = v.label;
+                    if (v.height > 0) activeQualityHeight = v.height;
+                    updateQualityButtonDisplay();
+                    updateOsdInfo();
+                    toast(I18n.tr("p_opt_quality") + ": " + activeQualityLabel);
+                    progress.show();
+                    startUri(v.url, c);
                     showOsd(true, false);
-                })
-                .setNegativeButton(I18n.tr("close"), null)
-                .show();
+                    return;
+                }
+            }
+            activeQualityLabel = targetLabel;
+            updateQualityButtonDisplay();
+            updateOsdInfo();
+            toast(I18n.tr("p_opt_quality") + ": " + activeQualityLabel);
+            progress.show();
+            startUri(c.url, c);
+        }
+        showOsd(true, false);
     }
 
     private void showSide() {
         setOsdVisible(false);
-        side.setVisibility(View.VISIBLE);
+        if (sidePanel != null) sidePanel.setVisibility(View.VISIBLE);
+        if (sideCloseHint != null) sideCloseHint.setVisibility(View.VISIBLE);
         side.setItemChecked(index, true);
         side.setSelection(index);
         side.requestFocus();
@@ -1116,11 +1681,13 @@ public class PlayerActivity extends Activity {
             side.requestFocusFromTouch();
             side.requestFocus();
             side.setSelection(index);
+            if (sideAdapter != null) sideAdapter.notifyDataSetChanged();
         });
     }
 
     private void hideSide() {
-        side.setVisibility(View.GONE);
+        if (sidePanel != null) sidePanel.setVisibility(View.GONE);
+        if (sideCloseHint != null) sideCloseHint.setVisibility(View.GONE);
     }
 
     private void openExternal() {
@@ -1131,12 +1698,17 @@ public class PlayerActivity extends Activity {
         try {
             startActivity(Intent.createChooser(i, I18n.tr("open_with")));
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, I18n.tr("no_ext_player"), Toast.LENGTH_LONG).show();
+            toast(I18n.tr("no_ext_player"));
         }
     }
 
     private void activateTopSelectorOrToggleOsd() {
-        if (failed) {
+        if (SystemClock.elapsedRealtime() < pipDismissCooldownUntil) {
+            return;
+        }
+        if (isPaused) {
+            togglePause();
+        } else if (failed) {
             openExternal();
         } else if (osd.getVisibility() != View.VISIBLE) {
             showOsd(true, true);
@@ -1151,6 +1723,9 @@ public class PlayerActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent ev) {
+        if (SystemClock.elapsedRealtime() < pipDismissCooldownUntil) {
+            return true;
+        }
         if (sleepCompleted) {
             if (ev.getAction() == KeyEvent.ACTION_DOWN) {
                 if (ev.getKeyCode() == KeyEvent.KEYCODE_BACK) {
@@ -1171,10 +1746,41 @@ public class PlayerActivity extends Activity {
             if (!side.hasFocus()) side.requestFocus();
             return side.dispatchKeyEvent(ev) || super.dispatchKeyEvent(ev);
         }
+        if (isPaused && bigPlayBtn != null && bigPlayBtn.getVisibility() == View.VISIBLE) {
+            int code = ev.getKeyCode();
+            boolean isOk = code == KeyEvent.KEYCODE_DPAD_CENTER
+                    || code == KeyEvent.KEYCODE_ENTER
+                    || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
+            if (bigPlayBtn.hasFocus()) {
+                if (isOk) {
+                    if (ev.getAction() == KeyEvent.ACTION_UP) togglePause();
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_UP && ev.getAction() == KeyEvent.ACTION_DOWN) {
+                    showOsd(false, true);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_DOWN && ev.getAction() == KeyEvent.ACTION_DOWN) {
+                    if (pipBox != null && pipBox.getVisibility() == View.VISIBLE) {
+                        pipBox.requestFocus();
+                    } else {
+                        zap(1);
+                    }
+                    return true;
+                }
+            } else if (isOk && !isTopBarFocused() && (pipBox == null || !pipBox.hasFocus())) {
+                if (ev.getAction() == KeyEvent.ACTION_UP) togglePause();
+                return true;
+            }
+        }
         if (pipBox != null && pipBox.getVisibility() == View.VISIBLE && pipBox.hasFocus()) {
             int code = ev.getKeyCode();
             if (code == KeyEvent.KEYCODE_DPAD_UP && ev.getAction() == KeyEvent.ACTION_DOWN) {
-                showOsd(true, true);
+                if (isPaused && bigPlayBtn != null && bigPlayBtn.getVisibility() == View.VISIBLE) {
+                    bigPlayBtn.requestFocus();
+                } else {
+                    showOsd(true, true);
+                }
                 return true;
             }
             return super.dispatchKeyEvent(ev);
@@ -1196,7 +1802,9 @@ public class PlayerActivity extends Activity {
                 return true;
             }
             if (code == KeyEvent.KEYCODE_DPAD_DOWN && ev.getAction() == KeyEvent.ACTION_DOWN) {
-                if (pipBox != null && pipBox.getVisibility() == View.VISIBLE) {
+                if (isPaused && bigPlayBtn != null && bigPlayBtn.getVisibility() == View.VISIBLE) {
+                    bigPlayBtn.requestFocus();
+                } else if (pipBox != null && pipBox.getVisibility() == View.VISIBLE) {
                     pipBox.requestFocus();
                 } else {
                     zap(1);
@@ -1213,6 +1821,9 @@ public class PlayerActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int code, KeyEvent ev) {
+        if (SystemClock.elapsedRealtime() < pipDismissCooldownUntil) {
+            return true;
+        }
         if (isSideOpen()) {
             return super.onKeyDown(code, ev);
         }
@@ -1234,6 +1845,9 @@ public class PlayerActivity extends Activity {
             case KeyEvent.KEYCODE_MENU:
                 showPlayerOptionsDialog();
                 return true;
+            case KeyEvent.KEYCODE_CAPTIONS:
+                onCcButtonClicked();
+                return true;
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
             case KeyEvent.KEYCODE_MEDIA_PAUSE:
             case KeyEvent.KEYCODE_MEDIA_PLAY:
@@ -1253,6 +1867,51 @@ public class PlayerActivity extends Activity {
                 return true;
             default:
                 return super.onKeyDown(code, ev);
+        }
+    }
+
+    // ---------------------------------------------------------------- Side channel list adapter with left icon
+
+    private static final class SideHolder {
+        ImageView logo;
+        TextView initials;
+        TextView text;
+    }
+
+    private final class SideChannelAdapter extends BaseAdapter {
+        @Override public int getCount() { return list != null ? list.size() : 0; }
+        @Override public Channel getItem(int i) { return list.get(i); }
+        @Override public long getItemId(int i) { return i; }
+
+        @Override
+        public View getView(int pos, View v, ViewGroup parent) {
+            SideHolder h;
+            if (v == null) {
+                v = LayoutInflater.from(PlayerActivity.this).inflate(R.layout.item_side, parent, false);
+                Fonts.apply(PlayerActivity.this, v);
+                h = new SideHolder();
+                h.logo = v.findViewById(R.id.side_logo);
+                h.initials = v.findViewById(R.id.side_initials);
+                h.text = v.findViewById(R.id.side_text);
+                v.setTag(h);
+            } else {
+                h = (SideHolder) v.getTag();
+            }
+            Channel c = getItem(pos);
+            String star = favs.contains(c.url) ? "★ " : "";
+            h.text.setText(num(pos) + "   " + star + c.name);
+            h.initials.setText(c.initials());
+            int tileColor = MainActivity.TILE_PALETTE[(c.name.hashCode() & 0x7fffffff) % MainActivity.TILE_PALETTE.length];
+            h.initials.setBackgroundColor(tileColor);
+            ImageLoader.get(PlayerActivity.this).load(c.logo, h.logo, h.initials);
+
+            boolean isCursorHere = side != null && side.hasFocus() && side.getSelectedItemPosition() == pos;
+            boolean isCurrentPlaying = (pos == index);
+            // Cuando el selector (cursor) está sobre el mismo canal seleccionado, gana el color claro del selector
+            v.setSelected(isCursorHere);
+            v.setActivated(isCurrentPlaying && !isCursorHere);
+            Fonts.setBoldState(h.text, Fonts.get(PlayerActivity.this), Fonts.getBold(PlayerActivity.this), isCursorHere || isCurrentPlaying);
+            return v;
         }
     }
 }

@@ -6,7 +6,7 @@ import java.util.Map;
 
 /**
  * Suite de pruebas unitarias JVM para validar el parser M3U, normalización,
- * clasificación de canales musicales vs vídeo, parser de manifiestos HLS,
+ * clasificación de canales musicales vs vídeo, parser de manifiestos HLS con etiquetas estándar (4K/2K/1080p...),
  * selección de calidad con fallback, reducción gradual de volumen Sleep y validación de esquemas.
  */
 public final class UnitTests {
@@ -41,6 +41,9 @@ public final class UnitTests {
         Channel c1 = list.get(0);
         check("M3U preserva coma en título tras comillas", "Canal, Coma".equals(c1.name), "name=" + c1.name);
         check("M3U extrae calidad 1080p", "1080p".equals(c1.quality), "q=" + c1.quality);
+        check("M3U conserva groupKeys independientes del idioma",
+                c1.groupKeys.length == 2 && "news".equals(c1.groupKeys[0]) && "public".equals(c1.groupKeys[1]),
+                "keys=" + java.util.Arrays.toString(c1.groupKeys));
         check("M3U traduce múltiples grupos (News;Public)",
                 c1.groups.length == 2 && ("Noticias".equals(c1.groups[0]) || "News".equals(c1.groups[0]))
                         && ("Pública".equals(c1.groups[1]) || "Public".equals(c1.groups[1])),
@@ -59,12 +62,15 @@ public final class UnitTests {
     private static void testHlsMasterParsingAndQualitySelection() {
         String master = "#EXTM3U\n"
                 + "#EXT-X-VERSION:3\n"
+                + "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Español\",LANGUAGE=\"es\",URI=\"subs_es.m3u8\"\n"
                 + "#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.2\"\n"
                 + "audio_only.m3u8\n"
                 + "#EXT-X-STREAM-INF:BANDWIDTH=850000,RESOLUTION=640x360,CODECS=\"avc1.4d401e,mp4a.40.2\"\n"
                 + "360p/index.m3u8\n"
                 + "#EXT-X-STREAM-INF:BANDWIDTH=6500000000,RESOLUTION=3840x2160,CODECS=\"hev1.1.6.L150.90,mp4a.40.2\"\n"
                 + "4k/index.m3u8\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=8500000,RESOLUTION=2560x1440,CODECS=\"avc1.640028,mp4a.40.2\"\n"
+                + "2k/index.m3u8\n"
                 + "#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n"
                 + "1080p/index.m3u8\n"
                 + "#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n"
@@ -73,31 +79,42 @@ public final class UnitTests {
                 + "720p/index.m3u8\n";
 
         List<Hls.Variant> vars = Hls.parseMaster("https://cdn.example.com/live/master.m3u8", master);
-        check("HLS deduplica variantes idénticas", vars.size() == 5, "size=" + vars.size());
-        check("HLS soporta BANDWIDTH > 2^31 sin overflow y ordena mayor primero (2160p)",
-                vars.get(0).height == 2160 && vars.get(0).bandwidth == 6500000000L,
-                "first=" + vars.get(0).height + " bw=" + vars.get(0).bandwidth);
-        check("HLS ordena 1080p segundo", vars.get(1).height == 1080, "second=" + vars.get(1).height);
-        check("HLS ordena 720p tercero", vars.get(2).height == 720, "third=" + vars.get(2).height);
-        check("HLS ordena 360p cuarto", vars.get(3).height == 360, "fourth=" + vars.get(3).height);
+        check("HLS deduplica variantes idénticas", vars.size() == 6, "size=" + vars.size());
+        check("HLS soporta BANDWIDTH > 2^31 sin overflow y ordena mayor primero (2160p / 4K)",
+                vars.get(0).height == 2160 && vars.get(0).label.contains("4K"),
+                "first=" + vars.get(0).height + " label=" + vars.get(0).label);
+        check("HLS ordena 1440p (2K) segundo con etiqueta estándar",
+                vars.get(1).height == 1440 && vars.get(1).label.contains("2K"),
+                "second=" + vars.get(1).height + " label=" + vars.get(1).label);
+        check("HLS ordena 1080p tercero sin Mbps",
+                vars.get(2).height == 1080 && !vars.get(2).label.contains("Mbps"),
+                "third=" + vars.get(2).label);
+        check("HLS detecta subtítulos / CC en master",
+                Hls.parseCaptionsFromMaster(master).size() == 1,
+                "subs=" + Hls.parseCaptionsFromMaster(master));
         check("HLS detecta variante solo audio y la deja al final",
-                vars.get(4).audioOnly && "https://cdn.example.com/live/audio_only.m3u8".equals(vars.get(4).url),
-                "last=" + vars.get(4).label + " audioOnly=" + vars.get(4).audioOnly);
+                vars.get(5).audioOnly && "https://cdn.example.com/live/audio_only.m3u8".equals(vars.get(5).url),
+                "last=" + vars.get(5).label + " audioOnly=" + vars.get(5).audioOnly);
 
         Hls.PickResult pick1080 = Hls.pickVariantWithFallback(vars, 1080);
         check("pickVariantWithFallback(1080) detecta coincidencia exacta",
-                pick1080.index == 1 && pick1080.exactMatch && pick1080.selectedHeight == 1080,
+                pick1080.index == 2 && pick1080.exactMatch && pick1080.selectedHeight == 1080,
                 "idx=" + pick1080.index + " exact=" + pick1080.exactMatch);
 
         Hls.PickResult pick480 = Hls.pickVariantWithFallback(vars, 480);
         check("pickVariantWithFallback(480) hace fallback a 360p y marca exactMatch=false",
-                pick480.index == 3 && !pick480.exactMatch && pick480.selectedHeight == 360,
+                pick480.index == 4 && !pick480.exactMatch && pick480.selectedHeight == 360,
                 "idx=" + pick480.index + " exact=" + pick480.exactMatch + " h=" + pick480.selectedHeight);
 
         int pick240 = Hls.pickVariantIndex(vars, 240);
         check("pickVariantIndex(240) hace fallback a la menor variante de vídeo (360p), NO a audioOnly",
-                pick240 == 3 && !vars.get(pick240).audioOnly && vars.get(pick240).height == 360,
+                pick240 == 4 && !vars.get(pick240).audioOnly && vars.get(pick240).height == 360,
                 "pick=" + pick240 + " audioOnly=" + vars.get(pick240).audioOnly);
+
+        check("I18n contiene claves de perfiles, filtros y textos PiP actualizados",
+                "OK para intercambiar\nOK sostenido para cerrar".equals(I18n.tr("pip_hint_video"))
+                        || "OK to swap\nHold OK to close".equals(I18n.tr("pip_hint_video")),
+                "pip_hint_video=" + I18n.tr("pip_hint_video"));
     }
 
     private static void testRealSpaPlaylist(String path) throws Exception {

@@ -15,8 +15,8 @@
     <!-- Ícono de música centrado para canales de la categoría Música que solo emiten audio -->
     <ImageView
         android:id="@+id/music_icon"
-        android:layout_width="@dimen/music_icon_size"
-        android:layout_height="@dimen/music_icon_size"
+        android:layout_width="176dp"
+        android:layout_height="176dp"
         android:layout_gravity="center"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_music"
@@ -30,7 +30,7 @@
         android:layout_height="8dp"
         android:layout_gravity="center" />
 
-    <!-- Capa interna de opacidad para simular el brillo (100% -> 0.0, 50% -> 0.50, 25% -> 0.75, 0% -> 1.0) -->
+    <!-- Capa interna de opacidad para simular el brillo (100% -> 0.0, 50% -> 0.50, 25% -> 0.75, 10% -> 0.90, 0% -> 1.0) -->
     <View
         android:id="@+id/brightness_overlay"
         android:layout_width="match_parent"
@@ -39,6 +39,27 @@
         android:alpha="0"
         android:clickable="false"
         android:focusable="false" />
+
+    <!-- Botón enorme de Play en el centro cuando el vídeo está en pausa (sombra difuminada alrededor, generada en código) -->
+    <FrameLayout
+        android:id="@+id/big_play_btn"
+        android:layout_width="200dp"
+        android:layout_height="200dp"
+        android:layout_gravity="center"
+        android:background="@android:color/transparent"
+        android:focusable="true"
+        android:clickable="true"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/big_play_icon"
+            android:layout_width="176dp"
+            android:layout_height="176dp"
+            android:layout_gravity="center"
+            android:layout_marginStart="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_big_play" />
+    </FrameLayout>
 
     <TextView
         android:id="@+id/error"
@@ -52,13 +73,13 @@
         android:textSize="18sp"
         android:visibility="gone" />
 
-    <!-- Barra superior compacta con degradado (shadow) y botones navegables con el control remoto o gestos laterales -->
+    <!-- Barra superior compacta sin shadow y botones navegables con el control remoto o gestos laterales -->
     <HorizontalScrollView
         android:id="@+id/top_controls"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:background="@drawable/osd_top_shadow"
+        android:background="@android:color/transparent"
         android:fillViewport="true"
         android:scrollbars="none">
 
@@ -70,7 +91,7 @@
             android:gravity="center_vertical"
             android:paddingStart="@dimen/osd_pad_h"
             android:paddingEnd="@dimen/osd_pad_h"
-            android:paddingTop="8dp"
+            android:paddingTop="@dimen/osd_top_pad_v"
             android:paddingBottom="16dp">
 
             <Button
@@ -102,7 +123,7 @@
                 style="@style/TopButton"
                 android:drawableStart="@drawable/ic_pip"
                 android:nextFocusLeft="@id/btn_pause"
-                android:nextFocusRight="@+id/btn_prev"
+                android:nextFocusRight="@+id/btn_fav"
                 android:text="PiP" />
 
             <View
@@ -111,26 +132,10 @@
                 android:layout_weight="1" />
 
             <Button
-                android:id="@+id/btn_prev"
-                style="@style/TopButton"
-                android:drawableStart="@drawable/ic_up"
-                android:nextFocusLeft="@id/btn_pip"
-                android:nextFocusRight="@+id/btn_next"
-                android:text="Previous" />
-
-            <Button
-                android:id="@+id/btn_next"
-                style="@style/TopButton"
-                android:drawableStart="@drawable/ic_down"
-                android:nextFocusLeft="@id/btn_prev"
-                android:nextFocusRight="@+id/btn_fav"
-                android:text="Next" />
-
-            <Button
                 android:id="@+id/btn_fav"
                 style="@style/TopButton"
                 android:drawableStart="@drawable/ic_star_white"
-                android:nextFocusLeft="@id/btn_next"
+                android:nextFocusLeft="@id/btn_pip"
                 android:nextFocusRight="@+id/btn_sleep"
                 android:text="Favorite" />
 
@@ -147,19 +152,57 @@
                 style="@style/TopButton"
                 android:drawableStart="@drawable/ic_brightness"
                 android:nextFocusLeft="@id/btn_sleep"
-                android:nextFocusRight="@+id/btn_quality"
+                android:nextFocusRight="@+id/btn_audio_lang"
                 android:text="100%" />
+
+            <Button
+                android:id="@+id/btn_audio_lang"
+                style="@style/TopButton"
+                android:drawableStart="@drawable/ic_lang"
+                android:nextFocusLeft="@id/btn_brightness"
+                android:nextFocusRight="@+id/btn_cc"
+                android:text="Audio"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btn_cc"
+                style="@style/TopButton"
+                android:drawableStart="@drawable/ic_cc"
+                android:nextFocusLeft="@id/btn_audio_lang"
+                android:nextFocusRight="@+id/btn_quality"
+                android:text="CC" />
 
             <Button
                 android:id="@+id/btn_quality"
                 style="@style/TopButton"
-                android:drawableStart="@drawable/ic_settings"
-                android:nextFocusLeft="@id/btn_brightness"
+                android:drawableStart="@drawable/ic_hd"
+                android:nextFocusLeft="@id/btn_cc"
                 android:text="Quality" />
         </LinearLayout>
     </HorizontalScrollView>
 
-    <!-- Barra inferior OSD con degradado oscuro extendido (más shadow) -->
+    <!-- Subtítulos / Closed Captions renderizados encima del vídeo y desplazables si hay PiP -->
+    <TextView
+        android:id="@+id/cc_subtitle_view"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginStart="48dp"
+        android:layout_marginEnd="48dp"
+        android:layout_marginBottom="40dp"
+        android:background="#CC000000"
+        android:gravity="center"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp"
+        android:textColor="#FFFFFFFF"
+        android:textSize="18sp"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone" />
+
+    <!-- Barra inferior OSD con degradado oscuro extendido (título se trunca antes de la altura del PiP) -->
     <LinearLayout
         android:id="@+id/osd"
         android:layout_width="match_parent"
@@ -199,11 +242,13 @@
             android:textSize="@dimen/osd_num_size" />
 
         <LinearLayout
+            android:id="@+id/osd_text_container"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:layout_marginStart="16dp"
-            android:layout_marginEnd="120dp"
+            android:layout_marginEnd="@dimen/pip_w"
+            android:paddingEnd="18dp"
             android:orientation="vertical">
             <TextView
                 android:id="@+id/osd_name"
@@ -233,58 +278,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Ventana PiP (Picture-in-Picture) abajo a la izquierda (sin audio cuando se reproduce otro canal) -->
-    <FrameLayout
-        android:id="@+id/pip_box"
-        android:layout_width="@dimen/pip_w"
-        android:layout_height="@dimen/pip_h"
-        android:layout_gravity="bottom|start"
-        android:layout_marginStart="@dimen/osd_pad_h"
-        android:layout_marginBottom="@dimen/osd_pad_v"
-        android:background="@drawable/pip_bg"
-        android:padding="3dp"
-        android:focusable="true"
-        android:clickable="true"
-        android:visibility="gone">
-
-        <VideoView
-            android:id="@+id/pip_video"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:layout_gravity="center"
-            android:focusable="false" />
-
-        <TextView
-            android:id="@+id/pip_title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top"
-            android:background="#99000000"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:paddingTop="2dp"
-            android:paddingBottom="2dp"
-            android:singleLine="true"
-            android:ellipsize="end"
-            android:textColor="#FFFFFFFF"
-            android:textSize="11sp" />
-
-        <TextView
-            android:id="@+id/pip_hint"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:background="#E6000000"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:textColor="@color/accent"
-            android:textSize="10sp"
-            android:visibility="gone" />
-    </FrameLayout>
-
-    <!-- Esquina inferior derecha: Hora de la TV y debajo el indicador del temporizador Sleep (en tono anaranjado, visible con el OSD) -->
+    <!-- Esquina inferior derecha: Ventana PiP (abajo a la derecha) + Reloj/Sleep con contenedor legible -->
     <LinearLayout
         android:id="@+id/bottom_right_hud"
         android:layout_width="wrap_content"
@@ -297,55 +291,154 @@
         android:clickable="false"
         android:focusable="false">
 
-        <TextClock
-            android:id="@+id/osd_clock"
+        <LinearLayout
+            android:id="@+id/osd_clock_box"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:format12Hour="hh:mm a"
-            android:format24Hour="HH:mm"
-            android:fontFamily="sans-serif-light"
-            android:shadowColor="#EE000000"
-            android:shadowDx="0"
-            android:shadowDy="2"
-            android:shadowRadius="6"
-            android:textColor="@color/text"
-            android:textSize="26sp" />
+            android:orientation="vertical"
+            android:gravity="end"
+            android:background="#B311141C"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
 
-        <TextView
-            android:id="@+id/sleep_badge"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:drawableStart="@drawable/ic_sleep_orange"
-            android:drawablePadding="5dp"
-            android:gravity="center_vertical"
-            android:shadowColor="#EE000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="4"
-            android:textColor="@color/orange"
-            android:textSize="13sp"
-            android:visibility="gone" />
+            <TextClock
+                android:id="@+id/osd_clock"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:format12Hour="hh:mm a"
+                android:format24Hour="HH:mm"
+                android:fontFamily="sans-serif-light"
+                android:shadowColor="#EE000000"
+                android:shadowDx="0"
+                android:shadowDy="2"
+                android:shadowRadius="6"
+                android:textColor="@color/text"
+                android:textSize="24sp" />
+
+            <TextView
+                android:id="@+id/sleep_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:drawableStart="@drawable/ic_sleep_orange"
+                android:drawablePadding="5dp"
+                android:gravity="center_vertical"
+                android:shadowColor="#EE000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="4"
+                android:textColor="@color/orange"
+                android:textSize="13sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Ventana PiP (Picture-in-Picture) abajo a la derecha (sin audio cuando se reproduce otro canal) -->
+        <FrameLayout
+            android:id="@+id/pip_box"
+            android:layout_width="@dimen/pip_w"
+            android:layout_height="@dimen/pip_h"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/pip_bg"
+            android:padding="3dp"
+            android:focusable="true"
+            android:clickable="true"
+            android:visibility="gone">
+
+            <FrameLayout
+                android:id="@+id/pip_video_container"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_gravity="center"
+                android:focusable="false" />
+
+            <View
+                android:id="@+id/pip_brightness_overlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#FF000000"
+                android:alpha="0"
+                android:clickable="false"
+                android:focusable="false" />
+
+            <TextView
+                android:id="@+id/pip_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top"
+                android:background="#99000000"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:paddingTop="2dp"
+                android:paddingBottom="2dp"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:textColor="#FFFFFFFF"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/pip_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:background="#E6000000"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:textColor="@color/accent"
+                android:textSize="10sp"
+                android:visibility="gone" />
+        </FrameLayout>
     </LinearLayout>
 
-    <ListView
-        android:id="@+id/side"
+    <!-- Panel lateral de lista de canales con hint inferior para cerrar (⭤) -->
+    <LinearLayout
+        android:id="@+id/side_panel"
         android:layout_width="@dimen/side_panel_w"
         android:layout_height="match_parent"
         android:layout_gravity="start"
+        android:orientation="vertical"
         android:background="@drawable/panel_bg"
         android:paddingStart="18dp"
         android:paddingEnd="12dp"
-        android:paddingTop="20dp"
-        android:paddingBottom="20dp"
-        android:clipToPadding="false"
-        android:choiceMode="singleChoice"
-        android:divider="@null"
-        android:dividerHeight="4dp"
-        android:focusable="true"
-        android:focusableInTouchMode="true"
-        android:listSelector="@drawable/selector"
-        android:scrollbars="none"
+        android:paddingTop="16dp"
+        android:paddingBottom="14dp"
+        android:visibility="gone">
+
+        <ListView
+            android:id="@+id/side"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clipToPadding="false"
+            android:choiceMode="singleChoice"
+            android:divider="@null"
+            android:dividerHeight="4dp"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:listSelector="#00000000"
+            android:scrollbars="none" />
+    </LinearLayout>
+
+    <!-- Hint para cerrar la lista: fuera del panel, a su derecha (el margen se ajusta en código) -->
+    <TextView
+        android:id="@+id/side_close_hint"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginBottom="16dp"
+        android:gravity="center"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
+        android:text="Press ◀ or ▶ to close"
+        android:textColor="@color/text"
+        android:textSize="14sp"
+        android:clickable="false"
+        android:focusable="false"
         android:visibility="gone" />
 
     <!-- Pantalla negra interna de reposo tras finalizar el temporizador Sleep (logo a la derecha, debajo del reloj) -->
