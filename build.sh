@@ -16,7 +16,7 @@ echo "» Recursos"
 "$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml \
     -A assets \
     --min-sdk-version 21 --target-sdk-version 34 \
-    --version-code 16 --version-name 1.6.0 \
+    --version-code 17 --version-name 1.7.0 \
     --java "$OUT/gen" -o "$OUT/base.apk" "$OUT/res.zip"
 
 echo "» Java"
