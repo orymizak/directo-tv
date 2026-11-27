@@ -680,7 +680,8 @@ final class I18n {
             "hint_filter_section", "hint_filter_reorder", "hint_filter_mark_all",
             "hint_filter_unmark_all", "hint_filter_reset",
             "confirm_replace_selection", "mark_btn", "unmark_btn", "custom_url_empty_fallback_hint",
-            "play_err_title", "play_err_modal_hint", "custom_url_disabled_hint"
+            "play_err_title", "play_err_modal_hint", "custom_url_disabled_hint",
+            "zoom_btn", "zoom_original", "zoom_fill", "zoom_stretch"
         };
         addOverride("en", ovKeys, new String[] {
             "Options",
@@ -713,7 +714,8 @@ final class I18n {
             "If no custom URL is entered, this catalog is used by default.",
             "Cannot play this video",
             "You can try opening it in another player or switching channels.",
-            "Press OK to enable it."
+            "Press OK to enable it.",
+            "Zoom", "Original", "Fill", "Stretch"
         });
         addOverride("es", ovKeys, new String[] {
             "Opciones",
@@ -746,7 +748,8 @@ final class I18n {
             "Si no hay URL personalizada, se asigna por defecto el de este catálogo.",
             "No se puede reproducir este video",
             "Puedes probar a abrirlo en otro reproductor o cambiar de canal.",
-            "Presiona OK para activarlo."
+            "Presiona OK para activarlo.",
+            "Zoom", "Original", "Rellenar", "Estirar"
         });
         addOverride("pt", ovKeys, new String[] {
             "Opções",
@@ -779,7 +782,8 @@ final class I18n {
             "Se não houver URL personalizada, este catálogo é usado por padrão.",
             "Não é possível reproduzir este vídeo",
             "Você pode tentar abrir em outro player ou trocar de canal.",
-            "Pressione OK para ativá-lo."
+            "Pressione OK para ativá-lo.",
+            "Zoom", "Original", "Preencher", "Esticar"
         });
         addOverride("fr", ovKeys, new String[] {
             "Options",
@@ -812,7 +816,8 @@ final class I18n {
             "Si aucune URL personnalisée n'est saisie, ce catalogue est utilisé par défaut.",
             "Impossible de lire cette vidéo",
             "Vous pouvez essayer de l'ouvrir dans un autre lecteur ou changer de chaîne.",
-            "Appuyez sur OK pour l'activer."
+            "Appuyez sur OK pour l'activer.",
+            "Zoom", "Original", "Remplir", "Étirer"
         });
         addOverride("it", ovKeys, new String[] {
             "Opzioni",
@@ -845,7 +850,8 @@ final class I18n {
             "Se non è presente un URL personalizzato, viene usato questo catalogo per impostazione predefinita.",
             "Impossibile riprodurre questo video",
             "Puoi provare ad aprirlo in un altro lettore o cambiare canale.",
-            "Premi OK per attivarlo."
+            "Premi OK per attivarlo.",
+            "Zoom", "Originale", "Riempi", "Adatta"
         });
         addOverride("de", ovKeys, new String[] {
             "Optionen",
@@ -878,7 +884,8 @@ final class I18n {
             "Wenn keine eigene URL eingegeben wird, wird standardmäßig dieser Katalog verwendet.",
             "Dieses Video kann nicht abgespielt werden",
             "Du kannst versuchen, es in einem anderen Player zu öffnen oder den Kanal zu wechseln.",
-            "Drücke OK, um es zu aktivieren."
+            "Drücke OK, um es zu aktivieren.",
+            "Zoom", "Original", "Ausfüllen", "Strecken"
         });
         addOverride("ca", ovKeys, new String[] {
             "Opcions",
@@ -911,7 +918,8 @@ final class I18n {
             "Si no hi ha URL personalitzada, s'assigna per defecte el d'aquest catàleg.",
             "No es pot reproduir aquest vídeo",
             "Pots provar d'obrir-lo en un altre reproductor o canviar de canal.",
-            "Prem OK per activar-lo."
+            "Prem OK per activar-lo.",
+            "Zoom", "Original", "Omplir", "Estirar"
         });
     }
 

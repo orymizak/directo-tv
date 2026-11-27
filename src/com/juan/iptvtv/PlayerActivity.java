@@ -10,8 +10,10 @@ import android.graphics.Bitmap;
 import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.SurfaceTexture;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
@@ -23,6 +25,8 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -36,7 +40,6 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextClock;
 import android.widget.TextView;
-import android.widget.VideoView;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -105,7 +108,14 @@ public class PlayerActivity extends Activity {
     }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private VideoView video;
+    private FrameLayout videoContainer;
+    private TextureView mainTextureView;
+    private SurfaceTexture mainSurfaceTexture;
+    private Surface mainSurface;
+    private boolean mainPrepared = false;
+    private int mainVideoWidth = 0;
+    private int mainVideoHeight = 0;
+    private int zoomMode = ZOOM_ORIGINAL;
     private FrameLayout pipVideoContainer;
     private ImageView musicIcon, osdLogo, bigPlayIcon;
     private MetroLoaderView progress;
@@ -113,7 +123,16 @@ public class PlayerActivity extends Activity {
     private HorizontalScrollView topControls;
     private TextView error, osdNum, osdName, osdInfo, sleepBadge, pipTitle, pipHint, sideCloseHint, ccSubtitleView;
     private TextClock osdClock;
-    private Button backBtn, channelsBtn, pauseBtn, pipBtn, favBtn, sleepBtn, brightnessBtn, audioLangBtn, ccBtn, qualityBtn;
+    private static final int ZOOM_ORIGINAL = 0;
+    private static final int ZOOM_FILL = 1;
+    private static final int ZOOM_STRETCH = 2;
+    private static final int ZOOM_16_9 = 3;
+    private static final int ZOOM_4_3 = 4;
+    private static final int ZOOM_1_5X = 5;
+    private static final int ZOOM_2X = 6;
+    private static final int ZOOM_COUNT = 7;
+
+    private Button backBtn, channelsBtn, pauseBtn, pipBtn, favBtn, sleepBtn, brightnessBtn, zoomBtn, audioLangBtn, ccBtn, qualityBtn;
     private Button[] navButtons;
     private ListView side;
     private SideChannelAdapter sideAdapter;
@@ -129,6 +148,7 @@ public class PlayerActivity extends Activity {
     private boolean videoRendered = false;
     private boolean pipLongPressHandled = false;
     private boolean userLeavingWithAutoPip = false;
+    private boolean exitingToPip = false;
     private long pipDismissCooldownUntil = 0L;
     private String currentStreamUrl = "";
 
@@ -204,7 +224,9 @@ public class PlayerActivity extends Activity {
         favs = new HashSet<>(prefs.getStringSet("favs", Collections.<String>emptySet()));
 
         root = findViewById(R.id.root);
-        video = findViewById(R.id.video);
+        videoContainer = findViewById(R.id.video);
+        videoContainer.addOnLayoutChangeListener((v, l, t, r, bot, ol, ot, or, ob) ->
+                updateVideoAspectRatio(mainVideoWidth, mainVideoHeight));
         musicIcon = findViewById(R.id.music_icon);
         progress = findViewById(R.id.progress);
         error = findViewById(R.id.error);
@@ -238,18 +260,20 @@ public class PlayerActivity extends Activity {
         favBtn = findViewById(R.id.btn_fav);
         sleepBtn = findViewById(R.id.btn_sleep);
         brightnessBtn = findViewById(R.id.btn_brightness);
+        zoomBtn = findViewById(R.id.btn_zoom);
         audioLangBtn = findViewById(R.id.btn_audio_lang);
         ccBtn = findViewById(R.id.btn_cc);
         qualityBtn = findViewById(R.id.btn_quality);
 
         navButtons = new Button[] {
-            backBtn, channelsBtn, pauseBtn, pipBtn, favBtn, sleepBtn, brightnessBtn, qualityBtn, ccBtn, audioLangBtn
+            backBtn, channelsBtn, pauseBtn, pipBtn, favBtn, sleepBtn, brightnessBtn, zoomBtn, qualityBtn, ccBtn, audioLangBtn
         };
 
         backBtn.setText(I18n.tr("back"));
         channelsBtn.setText(I18n.tr("channels_btn"));
         pipBtn.setText(I18n.tr("pip_btn"));
         sleepBtn.setText(I18n.tr("sleep_btn"));
+        if (zoomBtn != null) zoomBtn.setText(I18n.tr("zoom_btn"));
         if (audioLangBtn != null) audioLangBtn.setText(I18n.tr("audio_lang_btn"));
         if (ccBtn != null) ccBtn.setText(I18n.tr("cc_btn"));
         setupSideCloseHint();
@@ -275,6 +299,7 @@ public class PlayerActivity extends Activity {
         favBtn.setOnClickListener(v -> toggleCurrentFav());
         sleepBtn.setOnClickListener(v -> cycleSleepTimer());
         brightnessBtn.setOnClickListener(v -> cycleBrightness());
+        if (zoomBtn != null) zoomBtn.setOnClickListener(v -> cycleZoom());
         if (audioLangBtn != null) audioLangBtn.setOnClickListener(v -> showAudioLangDialog());
         if (ccBtn != null) ccBtn.setOnClickListener(v -> onCcButtonClicked());
         qualityBtn.setOnClickListener(v -> showQualityDialog());
@@ -342,98 +367,6 @@ public class PlayerActivity extends Activity {
         });
         root.setOnTouchListener((v, ev) -> gestures.onTouchEvent(ev));
 
-        video.setOnPreparedListener(mp -> {
-            activePlayer = mp;
-            isPaused = false;
-            updatePauseButton();
-            applyPlayerVolume();
-            ui.removeCallbacks(timeout);
-            progress.hideGracefully();
-            final Channel c = list.get(index);
-            final int token = playToken;
-            StreamChecker.get(this).mark(c.url, true);
-            if (mp.getVideoWidth() > 0 && mp.getVideoHeight() > 0) {
-                videoRendered = true;
-                activeQualityHeight = mp.getVideoHeight();
-                if (sessionQualityHeight == Integer.MIN_VALUE && currentVariant < 0) {
-                    activeQualityLabel = Hls.standardQualityLabel(mp.getVideoHeight(), 0L, false);
-                }
-                if (musicIcon != null) musicIcon.setVisibility(View.GONE);
-                updateQualityButtonDisplay();
-                updateOsdInfo();
-            }
-            mp.setOnTimedTextListener((m, text) -> {
-                if (ccSubtitleView == null) return;
-                if (selectedCcTrackIndex < 0 || text == null || text.getText() == null || text.getText().trim().isEmpty()) {
-                    ccSubtitleView.setText("");
-                    ccSubtitleView.setVisibility(View.GONE);
-                } else {
-                    ccSubtitleView.setText(text.getText().trim());
-                    ccSubtitleView.setVisibility(View.VISIBLE);
-                    updatePipAndCcPositions();
-                }
-            });
-            discoverTracks(mp);
-            mp.setOnVideoSizeChangedListener((m, w, h) -> {
-                if (h > 0 && token == playToken) {
-                    videoRendered = true;
-                    activeQualityHeight = h;
-                    if (sessionQualityHeight == Integer.MIN_VALUE && currentVariant < 0) {
-                        activeQualityLabel = Hls.standardQualityLabel(h, 0L, false);
-                    }
-                    if (musicIcon != null) musicIcon.setVisibility(View.GONE);
-                    dismissPartialStreamModal();
-                    discoverTracks(m);
-                    updateQualityButtonDisplay();
-                    updateOsdInfo();
-                }
-            });
-            mp.setOnInfoListener((m, what, extra) -> {
-                if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
-                    progress.show();
-                } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
-                    progress.hideGracefully();
-                } else if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
-                    videoRendered = true;
-                    progress.hideGracefully();
-                    if (musicIcon != null) musicIcon.setVisibility(View.GONE);
-                    dismissPartialStreamModal();
-                    CustomToast.dismissPersistent();
-                    discoverTracks(m);
-                } else if (what == MediaPlayer.MEDIA_INFO_METADATA_UPDATE
-                        || what == MediaPlayer.MEDIA_INFO_SUBTITLE_TIMED_OUT) {
-                    discoverTracks(m);
-                }
-                return false;
-            });
-            ui.postDelayed(() -> {
-                if (token != playToken || isFinishing() || failed) return;
-                discoverTracks(mp);
-            }, 2200);
-            ui.postDelayed(() -> {
-                if (token != playToken || isFinishing() || failed) return;
-                discoverTracks(mp);
-                checkStreamTracks(mp, c);
-            }, 5500);
-        });
-        video.setOnErrorListener((mp, what, extra) -> {
-            Channel c = list.get(index);
-            if (currentVariant >= 0 && variants.size() > 1) {
-                String failedLabel = variants.get(currentVariant).label;
-                currentVariant = -1;
-                sessionQualityHeight = Integer.MIN_VALUE;
-                activeQualityLabel = I18n.tr("opt_q_auto");
-                updateOsdInfo();
-                updateTopBarHighlightColors();
-                toast(failedLabel + I18n.tr("q_fallback_auto"));
-                startUri(c.url, c);
-                return true;
-            }
-            showError(I18n.tr("play_err") + " (" + what + "/" + extra + ").");
-            return true;
-        });
-        video.setOnCompletionListener(mp -> showError(I18n.tr("stream_ended")));
-
         sideAdapter = new SideChannelAdapter();
         side.setAdapter(sideAdapter);
         side.setItemsCanFocus(false);
@@ -492,6 +425,7 @@ public class PlayerActivity extends Activity {
         styleTopButtonHighlight(pipBtn, Channel.pipChannel != null);
         styleTopButtonHighlight(sleepBtn, globalSleepMinutes > 0 && globalSleepEndElapsedMs > SystemClock.elapsedRealtime());
         styleTopButtonHighlight(brightnessBtn, BRIGHTNESS_LEVELS[brightnessIdx] != 100);
+        styleTopButtonHighlight(zoomBtn, zoomMode != ZOOM_ORIGINAL);
         styleTopButtonHighlight(audioLangBtn, selectedAudioTrackIndex >= 0);
 
         if (ccBtn != null) {
@@ -739,21 +673,76 @@ public class PlayerActivity extends Activity {
         }
         userLeavingWithAutoPip = true;
         Channel.pipChannel = current;
-        finish();
+        animateExitToPip(current);
     }
 
     private void exitToMenuWithAutoPip() {
+        if (exitingToPip) return;
+        Channel handoffChannel = null;
         if (!failed && list != null && index >= 0 && index < list.size()) {
             boolean autoPip = prefs == null || prefs.getBoolean("auto_pip", true);
             if (autoPip && Channel.pipChannel == null) {
-                Channel.pipChannel = list.get(index);
+                Channel cur = list.get(index);
+                Channel.pipChannel = cur;
+                handoffChannel = cur;
             }
         }
         if (Channel.pipChannel != null) {
             MainActivity.lastAutoPipExitElapsedMs = SystemClock.elapsedRealtime();
         }
         userLeavingWithAutoPip = true;
+        if (handoffChannel != null) {
+            animateExitToPip(handoffChannel);
+        } else {
+            finish();
+        }
+    }
+
+    /** Anima el video desde pantalla completa hasta la posición y tamaño del PiP antes de regresar al menú. */
+    private void animateExitToPip(final Channel current) {
+        if (exitingToPip) return;
+        exitingToPip = true;
+        ui.removeCallbacks(hideOsd);
+        setOsdVisible(false);
+        if (sidePanel != null) sidePanel.setVisibility(View.GONE);
+        if (sideCloseHint != null) sideCloseHint.setVisibility(View.GONE);
+        if (ccSubtitleView != null) ccSubtitleView.setVisibility(View.GONE);
+        if (bigPlayBtn != null) bigPlayBtn.setVisibility(View.GONE);
+        if (progress != null) progress.setVisibility(View.GONE);
+        CustomToast.dismissPersistent();
+
+        float rw = root != null ? root.getWidth() : 0;
+        float rh = root != null ? root.getHeight() : 0;
+        if (videoContainer != null && rw > 0 && rh > 0 && activePlayer != null && mainTextureView != null) {
+            float d = getResources().getDisplayMetrics().density;
+            float pipW = getResources().getDimensionPixelSize(R.dimen.pip_w);
+            float pipH = getResources().getDimensionPixelSize(R.dimen.pip_h);
+            float marginEnd = getResources().getDimensionPixelSize(R.dimen.screen_pad_h);
+            float marginBottom = (getResources().getConfiguration().smallestScreenWidthDp >= 540 ? 36f : 32f) * d;
+            float targetCx = rw - marginEnd - pipW * 0.5f;
+            float targetCy = rh - marginBottom - pipH * 0.5f;
+            float tx = targetCx - rw * 0.5f;
+            float ty = targetCy - rh * 0.5f;
+            float sx = pipW / rw;
+            float sy = pipH / rh;
+            videoContainer.animate()
+                    .translationX(tx)
+                    .translationY(ty)
+                    .scaleX(sx)
+                    .scaleY(sy)
+                    .setDuration(200L)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                    .withEndAction(() -> {
+                        handoffCurrentToPip(current, false);
+                        finish();
+                        overridePendingTransition(0, 0);
+                    })
+                    .start();
+            return;
+        }
+        handoffCurrentToPip(current, false);
         finish();
+        overridePendingTransition(0, 0);
     }
 
     @Override
@@ -769,8 +758,6 @@ public class PlayerActivity extends Activity {
             rescheduleOsdHide();
             return;
         }
-        Channel.pipChannel = current;
-
         int newIdx = -1;
         for (int i = 0; i < list.size(); i++) {
             if (list.get(i).url.equals(pip.url)) {
@@ -783,8 +770,29 @@ public class PlayerActivity extends Activity {
             if (sideAdapter != null) sideAdapter.notifyDataSetChanged();
             newIdx = list.size() - 1;
         }
-        index = newIdx;
         boolean keepPipFocused = pipBox != null && pipBox.hasFocus();
+        Channel.pipChannel = current;
+        index = newIdx;
+
+        // Intercambio instantáneo sin reconectar ninguno de los dos canales si ambos MediaPlayer están vivos
+        if (!failed && activePlayer != null && mainTextureView != null && PipController.canAdopt(pip.url)) {
+            PipController.Session adopted = PipController.swapWithPlayer(
+                    current.url, activePlayer, mainSurfaceTexture, mainSurface, mainTextureView, mainPrepared, true);
+            activePlayer = null;
+            mainSurfaceTexture = null;
+            mainSurface = null;
+            mainTextureView = null;
+            mainPrepared = false;
+            if (adopted != null) {
+                playAdopted(pip, adopted);
+                if (keepPipFocused && pipBox != null && pipBox.getVisibility() == View.VISIBLE) {
+                    pipBox.requestFocus();
+                    pipBox.post(pipBox::requestFocus);
+                }
+                return;
+            }
+        }
+
         play();
         if (keepPipFocused && pipBox != null && pipBox.getVisibility() == View.VISIBLE) {
             pipBox.requestFocus();
@@ -884,10 +892,14 @@ public class PlayerActivity extends Activity {
             ccBtn.setVisibility(View.VISIBLE);
         }
         if (brightnessBtn != null) {
-            brightnessBtn.setNextFocusRightId(R.id.btn_quality);
+            brightnessBtn.setNextFocusRightId(R.id.btn_zoom);
+        }
+        if (zoomBtn != null) {
+            zoomBtn.setNextFocusLeftId(R.id.btn_brightness);
+            zoomBtn.setNextFocusRightId(R.id.btn_quality);
         }
         if (qualityBtn != null) {
-            qualityBtn.setNextFocusLeftId(R.id.btn_brightness);
+            qualityBtn.setNextFocusLeftId(R.id.btn_zoom);
             qualityBtn.setNextFocusRightId(R.id.btn_cc);
         }
         if (ccBtn != null) {
@@ -1095,7 +1107,9 @@ public class PlayerActivity extends Activity {
         if (!userLeavingWithAutoPip && !failed && list != null && index >= 0 && index < list.size()) {
             boolean autoPip = prefs == null || prefs.getBoolean("auto_pip", true);
             if (autoPip && Channel.pipChannel == null) {
-                Channel.pipChannel = list.get(index);
+                Channel cur = list.get(index);
+                Channel.pipChannel = cur;
+                handoffCurrentToPip(cur, false);
             }
         }
     }
@@ -1157,38 +1171,18 @@ public class PlayerActivity extends Activity {
 
     private void play() {
         final Channel c = list.get(index);
+        if (PipController.canAdopt(c.url)) {
+            PipController.Session adopted = PipController.adoptIntoPlayer(c.url);
+            if (adopted != null) {
+                playAdopted(c, adopted);
+                return;
+            }
+        }
         final int token = ++playToken;
-        failed = false;
-        isPaused = false;
-        videoRendered = false;
-        // Calidad solo persiste durante la visita al canal actual
-        sessionQualityHeight = Integer.MIN_VALUE;
-        audioTracks.clear();
-        selectedAudioTrackIndex = -1;
-        ccTracks.clear();
-        selectedCcTrackIndex = -1;
-        ccDefaultAppliedForChannel = false;
-        if (ccSubtitleView != null) {
-            ccSubtitleView.setText("");
-            ccSubtitleView.setVisibility(View.GONE);
-        }
-        lastCcTrackIndex = -1;
-        updateAudioAndCcButtons();
-        dismissPartialStreamModal();
-        CustomToast.dismissPersistent();
-        if (musicIcon != null) {
-            musicIcon.setVisibility(c.isMusic() ? View.VISIBLE : View.GONE);
-        }
-        updatePauseButton();
-        activePlayer = null;
-        variants.clear();
-        currentVariant = -1;
-        activeQualityLabel = Hls.normalizeChannelQualityLabel(c.quality);
-        activeQualityHeight = (activeQualityLabel != null && (activeQualityLabel.contains("480") || activeQualityLabel.contains("360") || activeQualityLabel.contains("SD"))) ? 480 : 720;
-        updateQualityButtonDisplay();
+        resetChannelState(c);
         error.setVisibility(View.GONE);
         progress.show();
-        video.stopPlayback();
+        releaseMainPlayerOnly();
         ui.removeCallbacks(timeout);
         ui.postDelayed(timeout, LOAD_TIMEOUT_MS);
         prefs.edit().putString("last", c.url).apply();
@@ -1233,15 +1227,411 @@ public class PlayerActivity extends Activity {
         }).start();
     }
 
-    private void startUri(String url, Channel c) {
-        currentStreamUrl = url;
-        activePlayer = null;
+    /** Adopta una sesión MediaPlayer + SurfaceTexture en curso desde PiP sin reconectar ni pausar. */
+    private void playAdopted(final Channel c, PipController.Session adopted) {
+        final int token = ++playToken;
+        resetChannelState(c);
+        releaseMainPlayerAndView();
+        error.setVisibility(View.GONE);
+        ui.removeCallbacks(timeout);
+
+        currentStreamUrl = c.url;
+        activePlayer = adopted.player;
+        mainSurfaceTexture = adopted.surfaceTexture;
+        mainSurface = adopted.surface;
+        mainTextureView = adopted.view;
+        mainPrepared = adopted.prepared;
+        mountMainTextureView();
+        attachPlayerListeners(activePlayer, c, token);
+
+        prefs.edit().putString("last", c.url).apply();
+        updateFavButton();
+        updatePipOverlay();
+        updateTopBarHighlightColors();
+        showOsd(true, false);
+
+        if (mainPrepared) {
+            onPlayerReady(activePlayer, c, token);
+        } else {
+            progress.show();
+            ui.postDelayed(timeout, LOAD_TIMEOUT_MS);
+        }
+
+        // Obtenemos variantes HLS en segundo plano solo para el menú de Calidad (sin reiniciar la emisión)
+        new Thread(() -> {
+            final List<Hls.Variant> vars = Hls.fetchVariants(c);
+            ui.post(() -> {
+                if (token != playToken || isFinishing()) return;
+                variants = vars;
+                discoverTracks(activePlayer);
+            });
+        }).start();
+    }
+
+    private void resetChannelState(Channel c) {
+        failed = false;
         isPaused = false;
         videoRendered = false;
+        mainVideoWidth = 0;
+        mainVideoHeight = 0;
+        zoomMode = ZOOM_ORIGINAL;
+        updateZoomButton();
+        sessionQualityHeight = Integer.MIN_VALUE;
+        audioTracks.clear();
+        selectedAudioTrackIndex = -1;
+        ccTracks.clear();
+        selectedCcTrackIndex = -1;
+        ccDefaultAppliedForChannel = false;
+        if (ccSubtitleView != null) {
+            ccSubtitleView.setText("");
+            ccSubtitleView.setVisibility(View.GONE);
+        }
+        lastCcTrackIndex = -1;
+        updateAudioAndCcButtons();
+        dismissPartialStreamModal();
+        CustomToast.dismissPersistent();
+        if (musicIcon != null) {
+            musicIcon.setVisibility(c.isMusic() ? View.VISIBLE : View.GONE);
+        }
         updatePauseButton();
-        video.stopPlayback();
-        video.setVideoURI(Uri.parse(url), c.headers());
-        video.start();
+        variants.clear();
+        currentVariant = -1;
+        activeQualityLabel = Hls.normalizeChannelQualityLabel(c.quality);
+        activeQualityHeight = (activeQualityLabel != null && (activeQualityLabel.contains("480") || activeQualityLabel.contains("360") || activeQualityLabel.contains("SD"))) ? 480 : 720;
+        updateQualityButtonDisplay();
+    }
+
+    private void handoffCurrentToPip(Channel current, boolean muted) {
+        if (failed || current == null || activePlayer == null || mainTextureView == null) return;
+        PipController.handoffFromPlayer(
+                current.url, activePlayer, mainSurfaceTexture, mainSurface, mainTextureView, mainPrepared, muted);
+        activePlayer = null;
+        mainSurfaceTexture = null;
+        mainSurface = null;
+        mainTextureView = null;
+        mainPrepared = false;
+    }
+
+    private void mountMainTextureView() {
+        if (videoContainer == null) return;
+        if (mainTextureView == null) {
+            mainTextureView = new TextureView(getApplicationContext());
+            mainTextureView.setFocusable(false);
+            mainTextureView.setClickable(false);
+        }
+        mainTextureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            @Override
+            public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
+                if (mainSurfaceTexture != null && mainSurfaceTexture != st && mainTextureView != null) {
+                    try {
+                        mainTextureView.setSurfaceTexture(mainSurfaceTexture);
+                        return;
+                    } catch (Throwable ignored) {
+                        mainSurfaceTexture = st;
+                    }
+                } else {
+                    mainSurfaceTexture = st;
+                }
+                bindMainSurface(mainSurfaceTexture);
+            }
+
+            @Override
+            public void onSurfaceTextureSizeChanged(SurfaceTexture st, int width, int height) { }
+
+            @Override
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
+                return activePlayer == null;
+            }
+
+            @Override
+            public void onSurfaceTextureUpdated(SurfaceTexture st) { }
+        });
+
+        if (mainTextureView.getParent() != videoContainer) {
+            if (mainTextureView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) mainTextureView.getParent()).removeView(mainTextureView);
+            }
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    Gravity.CENTER);
+            videoContainer.addView(mainTextureView, 0, lp);
+        }
+        if (mainTextureView.isAvailable()) {
+            SurfaceTexture st = mainTextureView.getSurfaceTexture();
+            if (st != null && st != mainSurfaceTexture) {
+                if (mainSurfaceTexture != null) {
+                    try {
+                        mainTextureView.setSurfaceTexture(mainSurfaceTexture);
+                    } catch (Throwable ignored) {
+                        mainSurfaceTexture = st;
+                        bindMainSurface(st);
+                    }
+                } else {
+                    mainSurfaceTexture = st;
+                    bindMainSurface(st);
+                }
+            } else if (st != null && mainSurface == null) {
+                bindMainSurface(st);
+            }
+        }
+        updateVideoAspectRatio(mainVideoWidth, mainVideoHeight);
+    }
+
+    private void bindMainSurface(SurfaceTexture st) {
+        if (st == null || activePlayer == null) return;
+        try {
+            if (mainSurface != null) {
+                try { mainSurface.release(); } catch (Throwable ignored) { }
+            }
+            mainSurface = new Surface(st);
+            activePlayer.setSurface(mainSurface);
+        } catch (Throwable ignored) { }
+    }
+
+    private void cycleZoom() {
+        zoomMode = (zoomMode + 1) % ZOOM_COUNT;
+        updateZoomButton();
+        updateVideoAspectRatio(mainVideoWidth, mainVideoHeight);
+        toast(I18n.tr("zoom_btn") + ": " + zoomModeLabel(zoomMode));
+        rescheduleOsdHide();
+    }
+
+    private void updateZoomButton() {
+        if (zoomBtn != null) {
+            zoomBtn.setText(zoomMode == ZOOM_ORIGINAL ? I18n.tr("zoom_btn") : zoomModeLabel(zoomMode));
+        }
+        updateTopBarHighlightColors();
+    }
+
+    private String zoomModeLabel(int mode) {
+        switch (mode) {
+            case ZOOM_FILL: return I18n.tr("zoom_fill");
+            case ZOOM_STRETCH: return I18n.tr("zoom_stretch");
+            case ZOOM_16_9: return "16:9";
+            case ZOOM_4_3: return "4:3";
+            case ZOOM_1_5X: return "1.5x";
+            case ZOOM_2X: return "2x";
+            default: return I18n.tr("zoom_original");
+        }
+    }
+
+    private void updateVideoAspectRatio(int vw, int vh) {
+        if (mainTextureView == null || videoContainer == null) return;
+        int cw = videoContainer.getWidth();
+        int ch = videoContainer.getHeight();
+        int targetW = ViewGroup.LayoutParams.MATCH_PARENT;
+        int targetH = ViewGroup.LayoutParams.MATCH_PARENT;
+        float scale = 1f;
+
+        if (cw > 0 && ch > 0) {
+            float boxRatio = (float) cw / (float) ch;
+            float baseRatio = (vw > 0 && vh > 0) ? ((float) vw / (float) vh) : boxRatio;
+            if (zoomMode == ZOOM_STRETCH) {
+                targetW = cw;
+                targetH = ch;
+            } else {
+                float ratio = baseRatio;
+                if (zoomMode == ZOOM_16_9) ratio = 16f / 9f;
+                else if (zoomMode == ZOOM_4_3) ratio = 4f / 3f;
+
+                if (ratio > boxRatio) {
+                    targetW = cw;
+                    targetH = Math.max(1, Math.round(cw / ratio));
+                } else {
+                    targetH = ch;
+                    targetW = Math.max(1, Math.round(ch * ratio));
+                }
+
+                if (zoomMode == ZOOM_FILL) {
+                    scale = Math.max((float) cw / targetW, (float) ch / targetH);
+                } else if (zoomMode == ZOOM_1_5X) {
+                    scale = 1.5f;
+                } else if (zoomMode == ZOOM_2X) {
+                    scale = 2.0f;
+                }
+            }
+        }
+        ViewGroup.LayoutParams cur = mainTextureView.getLayoutParams();
+        if (cur instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) cur;
+            if (flp.width != targetW || flp.height != targetH || flp.gravity != Gravity.CENTER) {
+                flp.width = targetW;
+                flp.height = targetH;
+                flp.gravity = Gravity.CENTER;
+                mainTextureView.setLayoutParams(flp);
+            }
+        } else {
+            mainTextureView.setLayoutParams(new FrameLayout.LayoutParams(targetW, targetH, Gravity.CENTER));
+        }
+        mainTextureView.setScaleX(scale);
+        mainTextureView.setScaleY(scale);
+    }
+
+    private void attachPlayerListeners(final MediaPlayer mp, final Channel c, final int token) {
+        if (mp == null) return;
+        mp.setOnPreparedListener(m -> {
+            if (token != playToken || m != activePlayer || isFinishing()) return;
+            onPlayerReady(m, c, token);
+        });
+        mp.setOnTimedTextListener((m, text) -> {
+            if (ccSubtitleView == null || token != playToken) return;
+            if (selectedCcTrackIndex < 0 || text == null || text.getText() == null || text.getText().trim().isEmpty()) {
+                ccSubtitleView.setText("");
+                ccSubtitleView.setVisibility(View.GONE);
+            } else {
+                ccSubtitleView.setText(text.getText().trim());
+                ccSubtitleView.setVisibility(View.VISIBLE);
+                updatePipAndCcPositions();
+            }
+        });
+        mp.setOnVideoSizeChangedListener((m, w, h) -> {
+            if (h > 0 && token == playToken) {
+                videoRendered = true;
+                mainVideoWidth = w;
+                mainVideoHeight = h;
+                updateVideoAspectRatio(w, h);
+                activeQualityHeight = h;
+                if (sessionQualityHeight == Integer.MIN_VALUE && currentVariant < 0) {
+                    activeQualityLabel = Hls.standardQualityLabel(h, 0L, false);
+                }
+                if (musicIcon != null) musicIcon.setVisibility(View.GONE);
+                dismissPartialStreamModal();
+                discoverTracks(m);
+                updateQualityButtonDisplay();
+                updateOsdInfo();
+            }
+        });
+        mp.setOnInfoListener((m, what, extra) -> {
+            if (token != playToken) return false;
+            if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
+                progress.show();
+            } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                progress.hideGracefully();
+            } else if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                videoRendered = true;
+                progress.hideGracefully();
+                if (musicIcon != null) musicIcon.setVisibility(View.GONE);
+                dismissPartialStreamModal();
+                CustomToast.dismissPersistent();
+                discoverTracks(m);
+            } else if (what == MediaPlayer.MEDIA_INFO_METADATA_UPDATE
+                    || what == MediaPlayer.MEDIA_INFO_SUBTITLE_TIMED_OUT) {
+                discoverTracks(m);
+            }
+            return false;
+        });
+        mp.setOnErrorListener((m, what, extra) -> {
+            if (token != playToken || m != activePlayer) return true;
+            if (currentVariant >= 0 && variants.size() > 1) {
+                String failedLabel = variants.get(currentVariant).label;
+                currentVariant = -1;
+                sessionQualityHeight = Integer.MIN_VALUE;
+                activeQualityLabel = I18n.tr("opt_q_auto");
+                updateOsdInfo();
+                updateTopBarHighlightColors();
+                toast(failedLabel + I18n.tr("q_fallback_auto"));
+                startUri(c.url, c);
+                return true;
+            }
+            showError(I18n.tr("play_err") + " (" + what + "/" + extra + ").");
+            return true;
+        });
+        mp.setOnCompletionListener(m -> {
+            if (token != playToken || m != activePlayer) return;
+            showError(I18n.tr("stream_ended"));
+        });
+    }
+
+    private void onPlayerReady(final MediaPlayer mp, final Channel c, final int token) {
+        mainPrepared = true;
+        isPaused = false;
+        updatePauseButton();
+        applyPlayerVolume();
+        ui.removeCallbacks(timeout);
+        progress.hideGracefully();
+        StreamChecker.get(this).mark(c.url, true);
+        try {
+            if (!mp.isPlaying()) mp.start();
+        } catch (Throwable ignored) { }
+        int vw = 0, vh = 0;
+        try {
+            vw = mp.getVideoWidth();
+            vh = mp.getVideoHeight();
+        } catch (Throwable ignored) { }
+        if (vw > 0 && vh > 0) {
+            videoRendered = true;
+            mainVideoWidth = vw;
+            mainVideoHeight = vh;
+            updateVideoAspectRatio(vw, vh);
+            activeQualityHeight = vh;
+            if (sessionQualityHeight == Integer.MIN_VALUE && currentVariant < 0) {
+                activeQualityLabel = Hls.standardQualityLabel(vh, 0L, false);
+            }
+            if (musicIcon != null) musicIcon.setVisibility(View.GONE);
+            updateQualityButtonDisplay();
+            updateOsdInfo();
+        }
+        discoverTracks(mp);
+        ui.postDelayed(() -> {
+            if (token != playToken || isFinishing() || failed || activePlayer != mp) return;
+            discoverTracks(mp);
+        }, 2200);
+        ui.postDelayed(() -> {
+            if (token != playToken || isFinishing() || failed || activePlayer != mp) return;
+            discoverTracks(mp);
+            checkStreamTracks(mp, c);
+        }, 5500);
+    }
+
+    private void startUri(String url, Channel c) {
+        currentStreamUrl = url;
+        releaseMainPlayerOnly();
+        isPaused = false;
+        videoRendered = false;
+        mainPrepared = false;
+        updatePauseButton();
+        mountMainTextureView();
+        final int token = playToken;
+        try {
+            MediaPlayer mp = new MediaPlayer();
+            mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            activePlayer = mp;
+            attachPlayerListeners(mp, c, token);
+            if (mainSurfaceTexture != null) {
+                bindMainSurface(mainSurfaceTexture);
+            }
+            mp.setDataSource(this, Uri.parse(url), c.headers());
+            mp.prepareAsync();
+        } catch (Throwable t) {
+            showError(I18n.tr("play_err") + ".");
+        }
+    }
+
+    private void releaseMainPlayerOnly() {
+        mainPrepared = false;
+        if (activePlayer != null) {
+            try { activePlayer.setSurface(null); } catch (Throwable ignored) { }
+            try { activePlayer.stop(); } catch (Throwable ignored) { }
+            try { activePlayer.release(); } catch (Throwable ignored) { }
+            activePlayer = null;
+        }
+        if (mainSurface != null) {
+            try { mainSurface.release(); } catch (Throwable ignored) { }
+            mainSurface = null;
+        }
+    }
+
+    private void releaseMainPlayerAndView() {
+        releaseMainPlayerOnly();
+        if (mainTextureView != null && mainTextureView.getParent() instanceof ViewGroup) {
+            ((ViewGroup) mainTextureView.getParent()).removeView(mainTextureView);
+        }
+        mainTextureView = null;
+        if (mainSurfaceTexture != null) {
+            try { mainSurfaceTexture.release(); } catch (Throwable ignored) { }
+            mainSurfaceTexture = null;
+        }
     }
 
     private void togglePause() {
@@ -1249,8 +1639,8 @@ public class PlayerActivity extends Activity {
         Channel c = list.get(index);
         if (!isPaused) {
             try {
-                if (video.isPlaying()) {
-                    video.pause();
+                if (activePlayer != null && activePlayer.isPlaying()) {
+                    activePlayer.pause();
                 }
                 isPaused = true;
                 ui.removeCallbacks(timeout);
@@ -1267,9 +1657,13 @@ public class PlayerActivity extends Activity {
         } else {
             isPaused = false;
             try {
-                video.start();
+                if (activePlayer != null && mainPrepared) {
+                    activePlayer.start();
+                } else {
+                    startUri(currentStreamUrl.isEmpty() ? c.url : currentStreamUrl, c);
+                }
                 ui.postDelayed(() -> {
-                    if (!isPaused && !failed && !video.isPlaying() && activePlayer == null) {
+                    if (!isPaused && !failed && (activePlayer == null || !activePlayer.isPlaying())) {
                         startUri(currentStreamUrl.isEmpty() ? c.url : currentStreamUrl, c);
                     }
                 }, 700);
@@ -1296,12 +1690,11 @@ public class PlayerActivity extends Activity {
 
     private void stop() {
         playToken++;
-        activePlayer = null;
         isPaused = false;
         videoRendered = false;
         updatePauseButton();
         ui.removeCallbacks(timeout);
-        if (video != null) video.stopPlayback();
+        releaseMainPlayerAndView();
     }
 
     private void zap(int delta) {
@@ -1317,7 +1710,7 @@ public class PlayerActivity extends Activity {
         dismissPartialStreamModal();
         if (musicIcon != null) musicIcon.setVisibility(View.GONE);
         StreamChecker.get(this).mark(list.get(index).url, false);
-        video.stopPlayback();
+        releaseMainPlayerOnly();
         progress.setVisibility(View.GONE);
         error.setVisibility(View.GONE);
         showOsd(false, false);

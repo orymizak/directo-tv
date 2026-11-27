@@ -5,7 +5,7 @@
     android:layout_height="match_parent"
     android:background="#FF000000">
 
-    <VideoView
+    <FrameLayout
         android:id="@+id/video"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -152,14 +152,22 @@
                 style="@style/TopButton"
                 android:drawableStart="@drawable/ic_brightness"
                 android:nextFocusLeft="@id/btn_sleep"
-                android:nextFocusRight="@+id/btn_quality"
+                android:nextFocusRight="@+id/btn_zoom"
                 android:text="100%" />
+
+            <Button
+                android:id="@+id/btn_zoom"
+                style="@style/TopButton"
+                android:drawableStart="@drawable/ic_zoom"
+                android:nextFocusLeft="@id/btn_brightness"
+                android:nextFocusRight="@+id/btn_quality"
+                android:text="Zoom" />
 
             <Button
                 android:id="@+id/btn_quality"
                 style="@style/TopButton"
                 android:drawableStart="@drawable/ic_hd"
-                android:nextFocusLeft="@id/btn_brightness"
+                android:nextFocusLeft="@id/btn_zoom"
                 android:nextFocusRight="@+id/btn_cc"
                 android:text="Quality" />
 

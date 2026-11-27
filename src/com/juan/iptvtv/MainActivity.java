@@ -55,7 +55,7 @@ import java.util.Map;
 import java.util.Set;
 
 public class MainActivity extends Activity {
-    static final String VERSION = "1.7.0";
+    static final String VERSION = "1.8.0";
     static final String DEFAULT_LANG = "eng";
     static final String DEFAULT_URL = "https://iptv-org.github.io/iptv/languages/eng.m3u";
     static final String REPO_ORIGEN = "https://github.com/orymizak/directo-tv";
@@ -706,18 +706,13 @@ public class MainActivity extends Activity {
         final Runnable launchPlayer = () -> {
             pipAnimating = false;
             Channel.pipChannel = null;
-            PipController.stopAndRelease();
-            if (pipBox != null) {
-                resetPipBoxTransform();
-                pipBox.setVisibility(View.GONE);
-            }
             if (groupsView != null) groupsView.setNextFocusDownId(View.NO_ID);
             if (grid != null) grid.setNextFocusDownId(View.NO_ID);
-            ensureValidFocusInMain();
             Channel.playing = playList;
             focusPipOnReturn = true;
+            // Mantenemos pipBox expandido y el MediaPlayer vivo hasta que PlayerActivity adopte la vista sin salto
             startActivity(new Intent(MainActivity.this, PlayerActivity.class).putExtra("index", targetIdx));
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+            overridePendingTransition(0, 0);
         };
 
         // Transición animada del PiP hasta ocupar el tamaño de pantalla completa
@@ -731,8 +726,7 @@ public class MainActivity extends Activity {
             float rh = mainRoot.getHeight();
             float pw = pipBox.getWidth();
             float ph = pipBox.getHeight();
-            float sx = rw / pw;
-            float sy = rh / ph;
+            float scale = Math.min(rw / pw, rh / ph);
             float pipCenterX = pipBox.getX() + pw * 0.5f;
             float pipCenterY = pipBox.getY() + ph * 0.5f;
             float tx = (rw * 0.5f) - pipCenterX;
@@ -741,13 +735,11 @@ public class MainActivity extends Activity {
             pipBox.animate()
                     .translationX(tx)
                     .translationY(ty)
-                    .scaleX(sx)
-                    .scaleY(sy)
-                    .setDuration(220L)
-                    .withEndAction(() -> {
-                        if (pipTitle != null) pipTitle.setVisibility(View.VISIBLE);
-                        launchPlayer.run();
-                    })
+                    .scaleX(scale)
+                    .scaleY(scale)
+                    .setDuration(200L)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                    .withEndAction(launchPlayer)
                     .start();
         } else {
             launchPlayer.run();
@@ -841,6 +833,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (pipBox != null && Channel.pipChannel == null) {
+            resetPipBoxTransform();
+            if (pipTitle != null) pipTitle.setVisibility(View.VISIBLE);
+            pipBox.setVisibility(View.GONE);
+        }
     }
 
     @Override
