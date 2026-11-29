@@ -72,7 +72,7 @@ SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 JAR="$SDK/platforms/android-34/android.jar"
 mkdir -p build/test
 javac -nowarn -d build/test -cp "$JAR" $(find src build/gen -name '*.java') tools/UnitTests.java
-java -cp "build/test:$JAR" com.juan.iptvtv.UnitTests
+java -cp "build/test:$JAR" com.directotv.UnitTests
 ```
 
 ### Validador CLI de streams
@@ -86,7 +86,7 @@ python3 tools/check_streams.py lista.m3u resultados.json
 ## Estructura del repositorio
 
 ```text
-src/com/juan/iptvtv/   Código fuente (actividades, parsers M3U/HLS, PiP, i18n, perfiles)
+src/com/directotv/     Código fuente (actividades, parsers M3U/HLS, PiP, i18n, perfiles)
 res/                   Layouts XML, drawables vectoriales/bitmap, iconos y banner Leanback
 assets/fonts/          Tipografía Open Sans Light empaquetada
 docs/                  Recursos de documentación

@@ -1,4 +1,4 @@
-package com.juan.iptvtv;
+package com.directotv;
 
 import java.util.HashMap;
 import java.util.List;

@@ -1,4 +1,4 @@
-package com.juan.iptvtv;
+package com.directotv;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;

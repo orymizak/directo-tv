@@ -1,4 +1,4 @@
-package com.juan.iptvtv;
+package com.directotv;
 
 import android.app.Activity;
 import android.app.AlertDialog;

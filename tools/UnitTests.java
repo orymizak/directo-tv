@@ -1,4 +1,4 @@
-package com.juan.iptvtv;
+package com.directotv;
 
 import java.io.File;
 import java.util.List;

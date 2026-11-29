@@ -24,7 +24,7 @@
         android:focusable="false"
         android:visibility="gone" />
 
-    <com.juan.iptvtv.MetroLoaderView
+    <com.directotv.MetroLoaderView
         android:id="@+id/progress"
         android:layout_width="match_parent"
         android:layout_height="8dp"
